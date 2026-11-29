@@ -51,6 +51,8 @@ public final class SearchIndexService {
             int format = NativeIds.dataPackFormat();
             if (!allowUnverified && !verified.datapackFormats().contains(format)) {
                 written = "not written: data pack format " + format + " is not verified";
+            } else if (!allowUnverified && verified.searchMarkers().isEmpty()) {
+                written = "not written: no client version has verified search markers in this build";
             } else {
                 Path dir = NativeIds.datapackDir().resolve(SearchIndexPack.PACK_DIR);
                 SearchIndexPack.Pack pack = SearchIndexPack.files(entries, format, texts.description(), texts.readme());

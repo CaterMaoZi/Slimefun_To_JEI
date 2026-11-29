@@ -621,6 +621,7 @@ public final class ReflectiveSlimefun implements SlimefunBridge {
 
     @Override
     public void onResearchHint(Plugin owner, Consumer<UUID> hint) {
+        HandlerList.unregisterAll(LISTENER);              // a reload registers again
         Class<?> ev = optionalClass(layout.researchUnlockEvent());
         if (ev == null || !Event.class.isAssignableFrom(ev)) return;
         Method getPlayer = optional(ev, "getPlayer");

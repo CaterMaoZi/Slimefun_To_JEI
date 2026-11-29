@@ -8,7 +8,12 @@
 format: 1
 
 # fabric:recipe_sync body decoded with the client version's own codecs (Mojang jar + Fabric API recipe module).
-fabric-jei: []
+# 2026-11-29, tools/harness/client/run.sh on the official Mojang server jars 26.1.2 (sha256 4723380bd2a0a020…),
+# 26.2 (183c0499c5f85557…) and 26.3 (a362163eec5d1612…): all vanilla recipes of each jar + samples, every detail
+# level, open and locked, decoded and fully consumed (report: tools/harness/README.md, "Results").
+# 774 (1.21.11, 1.21.x wire layout) is byte-identical to the predecessor encoder that was decoded on 1.21.11, but has
+# not been decoded by this harness (needs Mojang-named 1.21.11 classes): not listed.
+fabric-jei: [775, 776, 777]
 
 # neoforge:recipe_content body decoded with the client version's vanilla codecs and the numeric
 # serializer / recipe-type tables of encode.NeoForgeTables.
@@ -19,11 +24,17 @@ neoforge-named-ingredients: []
 
 # Client protocols whose search-marker components (stored_enchantments, tooltip_display / show_in_tooltip, rarity,
 # max_stack_size, item_model) decode and render as the real item.
-search-markers: []
+# 2026-11-29, tools/harness/search/run.sh: marker results / ingredients decoded with the client enchantment registry
+# loaded from the generated pack, every detail level (26.1.2, 26.2, 26.3 jars as above).
+search-markers: [775, 776, 777]
 
 # Data pack formats (major) whose generated marker-enchantment JSON the server's registry loader accepted.
-datapack-formats: []
+# 2026-11-29, tools/harness/search/run.sh: 101 = 26.1.2, 107 = 26.2, 121 = 26.3 (pack found as a compatible world
+# pack, every marker loaded, applies to no item, sorted after all vanilla enchantments).
+datapack-formats: [101, 107, 121]
 
 # ViaVersion / ViaBackwards single steps "<from>><to>" (server-side protocol > client-side protocol) whose item and
 # data-component mappings matched the real registries of both versions by name.
-via-steps: []
+# 2026-11-29, tools/harness/via/run.sh with ViaVersion 5.12.3 (sha256 f7ee2e4f5bc9fd3f…) and ViaBackwards 5.12.3
+# (e1352dd090d6895c…): every mapped item / component keeps its name, nothing the client knows is dropped.
+via-steps: ["775>776", "776>777", "777>776", "776>775"]
