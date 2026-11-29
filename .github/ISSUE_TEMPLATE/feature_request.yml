@@ -1,0 +1,32 @@
+name: Feature request / 功能建议
+description: Suggest an idea or a new supported setup. / 提出新想法或希望支持的新环境。
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the README first: some things (custom JEI categories, new items in the JEI list, JEI on Fabric
+        1.21.5–1.21.9) cannot be done by any server plugin.
+
+        请先看 README：有些事（自定义 JEI 分类、往 JEI 物品列表加新物品、1.21.5–1.21.9 的 Fabric 版 JEI）任何服务器插件都做不到。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve? / 想解决什么问题？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should the plugin do? / 希望插件怎么做？
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup / 你的环境
+      description: Server, Slimefun, client versions and mods, if relevant. / 相关的服务端、粘液科技、客户端版本和模组。
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered / 考虑过的其他方案

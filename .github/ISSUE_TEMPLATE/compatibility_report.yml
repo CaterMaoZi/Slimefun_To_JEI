@@ -1,0 +1,94 @@
+name: Compatibility report / 兼容性报告
+description: Tell us whether a server / Slimefun / client combination works. / 告诉我们某个服务端、粘液科技、客户端组合能不能用。
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports that something **works** help as much as reports that it does not: nothing has been tested in game
+        with modded clients yet. If something is broken, a bug report with logs is even better.
+
+        “能用”的报告和“不能用”的报告同样有价值：目前还没有用装了模组的客户端在游戏里实测过。如果有功能坏了，最好另开一个带日志的问题报告。
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result / 结果
+      options:
+        - Works / 正常
+        - Partly works / 部分正常
+        - Does not work / 不能用
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: SlimeFunToJEI version / 插件版本
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server software and version / 服务端及版本
+      placeholder: "Purpur 26.2"
+    validations:
+      required: true
+  - type: input
+    id: slimefun
+    attributes:
+      label: Slimefun build / 粘液科技版本
+      placeholder: "Slimefun 5.3.3.7 / SlimefunGuguProject 2026.1 / official Dev 1160 / none"
+    validations:
+      required: true
+  - type: input
+    id: via
+    attributes:
+      label: ViaVersion / ViaBackwards / proxy
+      placeholder: "ViaVersion 5.12.3 + ViaBackwards 5.12.3 on the backend, Velocity"
+  - type: input
+    id: client-version
+    attributes:
+      label: Client Minecraft version / 客户端 Minecraft 版本
+      placeholder: "26.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: loader
+    attributes:
+      label: Client loader / 客户端加载器
+      options:
+        - Fabric
+        - NeoForge
+        - Forge
+        - Quilt
+        - Vanilla / 原版
+        - Other / 其他
+    validations:
+      required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Recipe viewer and related mods with versions / 配方查看模组及相关模组版本
+      placeholder: "JEI 31.x, Fabric API 0.167.0+26.3 / REI 26.3.824 + Architectury ..."
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works? Tick everything you checked and saw working. / 哪些功能正常？勾选你检查过且正常的项目。
+      options:
+        - label: Joining without a disconnect or a red JEI warning / 进服不断线，JEI 没有红字警告
+        - label: Slimefun recipes visible / 能看到粘液科技配方
+        - label: Machine name as the first line under the result / 结果下方第一行显示机器名
+        - label: "Locked (未解锁) grids for unresearched recipes / 未研究的配方显示“未解锁”"
+        - label: Recipe appears within seconds after researching it / 研究后几秒内显示真实配方
+        - label: "Not craftable (不支持合成) entries / “不支持合成”条目"
+        - label: Search by item name (after a restart), R and U on the found book / 按名称搜索（重启后），对搜到的书按 R、U
+        - label: Vanilla recipe book entries / 原版配方书条目
+        - label: JEI "+" moves items into the crafting grid / JEI 的“+”能把物品放进合成格
+        - label: JEI cheat mode is refused / JEI 作弊模式被拒绝
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes, problems, screenshots / 备注、问题、截图
+      description: Include `/slimefuntojei player <name>` output if possible. / 最好附上 `/slimefuntojei player <玩家>` 的输出。

@@ -1,0 +1,114 @@
+name: Bug report / 问题报告
+description: Something does not work as the README describes. / 功能与 README 描述不符。
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! Please fill in as much as you can; exact versions matter a lot for this plugin.
+        Problems that let players **duplicate or delete items** or **disconnect other players** must be reported
+        privately (see SECURITY.md), not here.
+
+        感谢反馈！请尽量填写完整，这个插件的问题很依赖具体版本号。能让玩家**复制或删除物品**、**让其他玩家断线**的问题，
+        请按 SECURITY.md 私下报告，不要在这里公开。
+  - type: input
+    id: plugin-version
+    attributes:
+      label: SlimeFunToJEI version / 插件版本
+      description: The first line of `/slimefuntojei status`. / `/slimefuntojei status` 的第一行。
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server software and version / 服务端及版本
+      placeholder: "Paper 26.3 build 265"
+    validations:
+      required: true
+  - type: input
+    id: slimefun
+    attributes:
+      label: Slimefun build and addons / 粘液科技版本及附属
+      placeholder: "Slimefun 5.3.3.7 / SlimefunGuguProject 2026.1 / none; addons: ..."
+    validations:
+      required: true
+  - type: input
+    id: via
+    attributes:
+      label: ViaVersion / ViaBackwards versions (on this server) / 本服的 ViaVersion / ViaBackwards 版本
+      placeholder: "ViaVersion 5.12.3, ViaBackwards 5.12.3 / not installed"
+  - type: dropdown
+    id: proxy
+    attributes:
+      label: Proxy / 代理端
+      options:
+        - No proxy / 无
+        - BungeeCord or Waterfall
+        - Velocity
+        - Other / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: clients
+    attributes:
+      label: Affected clients / 受影响的客户端
+      description: |
+        Minecraft version, loader and version, Fabric API version, JEI / REI version, other mods that touch recipes.
+        Minecraft 版本、加载器及版本、Fabric API 版本、JEI / REI 版本，以及其他会影响配方的模组。
+      placeholder: "Minecraft 26.3, Fabric Loader 0.18.x, Fabric API 0.167.0+26.3, JEI 31.x"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened? / 发生了什么？
+      description: Include screenshots if they help. / 有截图更好。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect? / 期望的结果
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1. Join with ...
+        2. Open JEI and ...
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of /slimefuntojei status / `/slimefuntojei status` 的输出
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: player
+    attributes:
+      label: Output of /slimefuntojei player <name> / `/slimefuntojei player <玩家>` 的输出
+      description: For the affected player, while online. / 受影响的玩家在线时执行。
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / 日志
+      description: |
+        Server log lines from SlimeFunToJEI (startup and the problem), and the client log if a client is affected
+        (for disconnects: the whole client log). Use a paste site for long logs.
+        服务器日志中 SlimeFunToJEI 的相关行（启动时和出问题时）；涉及客户端时附上客户端日志（断线问题请附完整客户端日志）。日志很长时请用粘贴网站。
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks / 确认
+      options:
+        - label: I read the FAQ in the README. / 我看过 README 里的常见问题。
+          required: true
+        - label: No other plugin on this server sends JEI recipe packets. / 本服没有其他发送 JEI 配方数据包的插件。
+          required: false
+        - label: "`targets.allow-unverified-protocols` is false. / `targets.allow-unverified-protocols` 为 false。"
+          required: false

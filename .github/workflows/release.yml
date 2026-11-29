@@ -1,12 +1,13 @@
 name: Release
 
-# Push a tag like v1.0.0 (or v1.1.0-beta.1 for a pre-release) to build the jar and publish a GitHub release.
+# Push a tag like v1.0.0 (or v1.1.0-beta.1 for a pre-release) to build the jar and publish a GitHub release:
+# the jar, its .sha256 file, and the matching CHANGELOG.md section as release notes.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -14,39 +15,71 @@ concurrency:
 
 jobs:
   release:
+    name: Publish ${{ github.ref_name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write                      # create the release and upload its files
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
+
+      # Release builds start from an empty Gradle cache, so nothing cached by other workflow runs ends up in the jar.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-provider: basic
-          cache-read-only: true
+          cache-disabled: true
+
       - name: Version from tag
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Tag $GITHUB_REF_NAME is not v<major>.<minor>.<patch>[-suffix]"
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [[ "$VERSION" == *-* ]]; then echo "PRERELEASE=true" >> "$GITHUB_ENV"; else echo "PRERELEASE=false" >> "$GITHUB_ENV"; fi
+
       - name: Build and test
-        run: ./gradlew build --stacktrace -Pversion="$VERSION"
-      - name: Checksums
+        run: ./gradlew build --stacktrace "-Pversion=$VERSION"
+
+      - name: Check the jar
         run: |
-          cd build/libs
+          JAR="build/libs/SlimeFunToJEI-$VERSION.jar"
+          test -f "$JAR"
+          plugin_yml="$(unzip -p "$JAR" plugin.yml)"
+          grep -qxF "version: '$VERSION'" <<<"$plugin_yml" \
+            || { echo "::error::plugin.yml in $JAR does not say version '$VERSION'"; exit 1; }
+          names="$(unzip -Z1 "$JAR")"
+          for f in plugin.yml config.yml compat/verified.yml lang/en_us.yml lang/zh_cn.yml META-INF/LICENSE META-INF/NOTICE; do
+            grep -qxF "$f" <<<"$names" || { echo "::error::$JAR has no $f"; exit 1; }
+          done
+
+      - name: Checksum
+        working-directory: build/libs
+        run: |
           sha256sum "SlimeFunToJEI-$VERSION.jar" > "SlimeFunToJEI-$VERSION.jar.sha256"
           cat "SlimeFunToJEI-$VERSION.jar.sha256"
+
+      - name: Release notes
+        run: |
+          python3 -I .github/scripts/release_notes.py CHANGELOG.md "$VERSION" "$RUNNER_TEMP/release-notes.md" \
+            "build/libs/SlimeFunToJEI-$VERSION.jar.sha256"
+          cat "$RUNNER_TEMP/release-notes.md"
+
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           name: SlimeFunToJEI ${{ env.VERSION }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          generate_release_notes: true     # GitHub's list of merged pull requests, after our notes
+          prerelease: ${{ env.PRERELEASE }}
+          fail_on_unmatched_files: true
           files: |
             build/libs/SlimeFunToJEI-${{ env.VERSION }}.jar
             build/libs/SlimeFunToJEI-${{ env.VERSION }}.jar.sha256
-          generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          fail_on_unmatched_files: true

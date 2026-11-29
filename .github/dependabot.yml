@@ -1,0 +1,12 @@
+# Keeps the GitHub Actions in .github/workflows up to date. They are pinned to commit SHAs (with the version in a
+# comment); Dependabot updates both. Gradle dependencies are not listed on purpose: the compile-only APIs are pinned
+# to the lowest supported server (Paper API 1.20.6, Netty 4.1.97) and must not be bumped automatically.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]
