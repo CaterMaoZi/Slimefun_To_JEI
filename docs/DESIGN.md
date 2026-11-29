@@ -238,10 +238,12 @@ Ported from the predecessor's model, with every text constant moved to the langu
 - `LockView`: `boolean locked(String lockKey)` for one player at one moment; `LockView.NONE` locks nothing.
 - `RecipeSet(recipes, stats, problems)`: the result of one collection; ids are unique (`RecipeIds.unique`).
 
-Recipe ids: server recipes keep their keys; generated ones use the `slimefuntojei` namespace:
-`slimefuntojei:sf/<id>` (item recipe), `slimefuntojei:sfm/<machine>/<n>` (machine work),
-`slimefuntojei:sfu/<id>` (not craftable), `slimefuntojei:search/<…>` (search-result copies). Lower-case
-`[a-z0-9_.-/]`, de-duplicated with `_2`, `_3`, ….
+Recipe ids: server recipes keep their keys (the extra material counts of a transmute recipe add `/materials_<n>`,
+§4.3.1); generated ones use the `slimefuntojei` namespace: `slimefuntojei:sf/<id>` (item recipe),
+`slimefuntojei:sfm/<machine>/<hash>` (machine work, §4.3.2), `slimefuntojei:sfu/<id>` (not craftable),
+`slimefuntojei:search/<…>` (search-result copies). Lower-case `[a-z0-9_.-/]`, de-duplicated with `_2`, `_3`, ….
+Every generated id is derived from content, never from a position in a list, so the same recipes get the same ids
+(and JEI bookmarks keep pointing at the same recipe) after a restart.
 
 ### 4.3 Recipe sources (`source`, `source.slimefun`)
 
@@ -249,7 +251,13 @@ Recipe ids: server recipes keep their keys; generated ones use the `slimefuntoje
 
 `Bukkit.recipeIterator()` on the main thread: shaped, shapeless, transmute (as shapeless: shulker box and bundle dyeing,
 map cloning), the four cooking types, stonecutting and smithing-transform. Paper's `TransmuteRecipe` also implements
-`ComplexRecipe`, so it is recognised before the `ComplexRecipe` check. Skipped: special recipes without data
+`ComplexRecipe`, so it is recognised before the `ComplexRecipe` check. Its Bukkit API has no material count, so
+`TransmuteCounts` reads `materialCount` (bounds, open ends 1 / 8) and `addMaterialCountToResult` from the server's own
+recipe (`RecipeManager.getRecipes()`, once per collection; 1.21.2–1.21.11 recipes have neither and take one material).
+Like vanilla's `TransmuteRecipe.display()`, a recipe becomes one shapeless recipe per material count, the input plus n
+materials, the result count grown by n when the recipe adds it: map cloning is `filled_map + n × map → (n + 1) ×
+filled_map` for n = 1 … 8. The minimum count keeps the key; the others are `<key>/materials_<n>`, and REI's vanilla
+copies map them back to the key for the discovered-recipe check (`RecipeIds.serverKey`). Skipped: special recipes without data
 (`crafting_special_*`: armour / firework dyeing, banner / book copying, map extending, repair, decorated pot, …;
 `crafting_dye`) and smithing trims (registry-bound patterns). `RecipeChoice.ExactChoice` ingredients become `Named` (real name/lore/model), material choices
 become `Items`. Configurable: `sources.server-recipes.vanilla`, `.plugin-recipes`, `.exclude-namespaces`.
@@ -291,9 +299,17 @@ Recipes emitted (generalised from the predecessor):
    `guide.tooltips.recipes.machine` or `…gold-pan`; generator/miner/climbing-pick lists are not recipes.
 5. `display-only-input-machines`: pairs of those machines become *Not craftable* ("output from nothing").
 6. `merge-machine-recipes`: identical pairs (same layout, ingredients and result) of several machines become one
-   recipe whose machine line names every machine (`recipe.machine-separator`) and whose lock key is the composite
-   `sf:A|sf:B|…` (`model.LockKeys`): locked only while every one of those machines is locked. The tiers of one machine
-   (Electric Furnace I–III, Electric Ore Grinder I–III, …) otherwise repeat the same work up to three times.
+   recipe whose machine line names every machine (`recipe.machine-separator`, machines sorted by id) and whose lock key
+   is the composite `sf:A|sf:B|…` (`model.LockKeys`): locked only while every one of those machines is locked. The
+   tiers of one machine (Electric Furnace I–III, Electric Ore Grinder I–III, …) otherwise repeat the same work up to
+   three times.
+7. **Ids and order**: Slimefun builds some machine lists in a different order on every start (Table Saw, Electric
+   Furnace, …), so machine work is never numbered by position. The id is `slimefuntojei:sfm/<first machine id>/<hash>`,
+   the hash being the first 8 hex digits of SHA-256 over the sorted machine ids, the layout and, per input cell and
+   output, item id, amount and Slimefun id (names and lore are left out: they can change with the language or, like
+   Blade of Vampires' enchantment lore, between starts). Equal hashes (same items, other names) get `_2`, `_3`, … in
+   the order of their full displays. Machine work is emitted sorted by id, so an unchanged server builds byte-identical
+   payloads and recipe-book entries, and a rebuild that changes nothing re-sends nothing.
 
 Machine line: "crafted in" for machines without own pairs (crafting tables), "processed in" for machines that list
 pairs. Machine and recipe-type names: plain text (colour codes stripped); recipe-type names from Slimefun's
@@ -336,9 +352,13 @@ per language in use (cache key = protocol + language).
    client table (§4.6) or a reason why that protocol is off.
 3. **Encode (async)**: for each (target, protocol[, language]): try detail levels 0 → 5 until the worst case fits
    `payload.max-bytes`; if none does, level 6 keeps every non-optional recipe and as much machine work as fits (in
-   collection order), with a WARNING in the log and in the target's status. Machine work is counted, kept and dropped
-   per recipe: with search markers one recipe is two entries (real result and marker copy, `Entry.recipe` names the
-   source recipe), and both stay or go together. `optionalTotal` counts only the machine work this client version can
+   order). The search-marker copies of machine work go first: the real entries of the machine-work recipes are kept as
+   far as they fit, and only the space left after that takes marker copies (logged at INFO, `optionalMarkerCopiesDropped`
+   in the status and dumps). Machine-work recipes that still do not fit raise a WARNING in the log and in the target's
+   status. Machine work is counted, kept and dropped per recipe: with search markers one recipe is two entries (real
+   result and marker copy, `Entry.recipe` names the source recipe), and a copy never stays without its recipe. On 26.x
+   the marker copies roughly double the worst case (every recipe whose result has a marker); `search-index.real-results:
+   false` sends each such recipe once, with the marker book as its result. `optionalTotal` counts only the machine work this client version can
    be sent; recipes whose items the version does not have (older clients through Via) are `optionalUnencodable`,
    logged at INFO and listed without a warning in the status, because no payload size brings them back. Only a cut at
    level 6 raises the size WARNING. `CompiledPayload` holds every recipe body twice (open and locked) where lockable.
@@ -452,15 +472,24 @@ count is clamped.
 ```java
 interface ClientTarget {                     // implemented by fabric, neoforge, book, rei
     String id();                             // "fabric-jei", "neoforge-jei", "recipe-book", "rei"
-    boolean appliesTo(ClientInfo c);         // settings, brand, protocol ∈ verified ∩ configured, permission
     List<Object> beforeRecipes(ClientInfo c, boolean first);   // Netty thread: NMS packets to write before
     List<Object> afterRecipes(ClientInfo c, boolean first);    // … and after ClientboundUpdateRecipesPacket
     void onBookReset(Player p, ClientInfo c);                  // main thread
     Refresh refresh(Player p, ClientInfo c, LockView locks, boolean force);  // main thread
-    String status();                         // target-wide line for /slimefuntojei status
-    String playerStatus(ClientInfo c);       // this player's part of it for /slimefuntojei player (default: status())
+    Msg skipReason(ClientInfo c);            // null = applies (settings, brand, protocol ∈ verified ∩ configured,
+                                             // permission); else why not (shown by /slimefuntojei player)
+    Msg status();                            // target-wide detail for /slimefuntojei status (on: what, off: why)
+    Msg playerStatus(ClientInfo c);          // what THIS client holds, for /slimefuntojei player (default: status())
 }
 ```
+
+`Msg` (`config.Msg`) is a language key with named arguments, rendered in the reader's language (`Lang.render`); the
+status and player texts are `detail.*` / `reason.*` keys of the language files, technical values (protocols, config
+keys, errors, brands) are inserted as they are. Per player: the JEI payload targets show the player's protocol, bytes
+sent, detail level, markers and machine-work count, plus a note when the client registered no `jei:*` channel at all;
+REI shows whether the display sync goes to this client (and how often it was written) and the vanilla and search
+copies it holds now; the recipe book the entries it holds and how many are locked. Protocol lists and build totals
+stay in `status`.
 
 #### 4.8.1 Login sequence (server 1.21.2+)
 
@@ -693,8 +722,10 @@ transfer decode limits, the "never give items" rule.
 - Format: MiniMessage; placeholders are MiniMessage tags (`<machine>`, `<type>`, `<count>`, `<player>`, …) inserted
   unparsed (names cannot inject tags). A unit test keeps the key sets of both files identical.
 - `recipe.*` keys become item text inside payloads and recipe-book entries (one language per payload: §4.3.3);
-  `command.*`, `status.*`, `player.*` are chat messages (per sender locale); `hint.*`, `notify.*` go to players/admins.
-- Console logs are English only (stable for bug reports).
+  `command.*`, `status.*`, `player.*` are chat messages (per sender locale), and so are their details `detail.*`,
+  `reason.*`, `refresh.*`, `build-reason.*` (§4.8); `hint.*`, `notify.*` go to players/admins.
+- Console logs are English only (stable for bug reports). `/slimefuntojei status` repeats the build's console lines
+  under *Last build* as they are (English), with a header saying so.
 
 ## 7. Commands and permissions
 
@@ -704,11 +735,11 @@ transfer decode limits, the "never give items" rule.
 |---|---|---|
 | (none) / `help` | `slimefuntojei.command` | help lines |
 | `status` | `slimefuntojei.command.status` | server/Slimefun/Via detection, each feature on/off with reason (protocol lists sorted), last build per (target, protocol), search index, online players with loader/protocol/targets |
-| `player <name>` | `slimefuntojei.command.player` | brand, loader, protocol, announced channels, per target sent/not sent + reason (`ClientTarget.playerStatus`: the JEI payload targets show only the player's protocol, detail level, bytes sent, markers and that protocol's machine-work count), research signature |
+| `player <name>` | `slimefuntojei.command.player` | brand, loader, protocol, announced channels, per target what this client holds or why it gets nothing (`ClientTarget.playerStatus`, §4.8: never the target-wide totals), research signature |
 | `reload` | `slimefuntojei.command.reload` | reload config + language files, restart services, rebuild |
 | `rebuild` | `slimefuntojei.command.reload` | rebuild recipe data now |
 | `refresh <player\|*>` | `slimefuntojei.command.refresh` | force a refresh (ignores "unchanged", keeps the cooldown floor of 1 s) |
-| `dump <target> <protocol\|player>` | `slimefuntojei.command.dump` | write the exact payload bytes + a JSON sidecar (target, client/server protocol, Via path, detail, counts, sha256; for the JEI payloads `machineWork` as recipes kept/total, `machineWorkCut`, `machineWorkMarkerCopies`, `machineWorkUnencodable`) to `plugins/SlimeFunToJEI/dumps/` for the offline decoder |
+| `dump <target> <protocol\|player>` | `slimefuntojei.command.dump` | write the exact payload bytes + a JSON sidecar (target, client/server protocol, Via path, detail, counts, sha256; for the JEI payloads `machineWork` as recipes kept/total, `machineWorkCut`, `machineWorkMarkerCopies`, `machineWorkMarkerCopiesCut`, `machineWorkUnencodable`) to `plugins/SlimeFunToJEI/dumps/` for the offline decoder |
 
 Other permissions: `slimefuntojei.admin` (op; all of the above + `notify`), `slimefuntojei.notify` (op; admin notices),
 `slimefuntojei.sync` (default true; receive payloads/book entries — evaluated at login on the Netty thread as a read, and
@@ -914,7 +945,7 @@ public final class CompiledPayload {
     public int markedResults();
     // machine work, counted per recipe (a search-marker copy is not a second recipe)
     public int optionalTotal(); public int optionalKept(); public int optionalDropped();
-    public int optionalMarkerCopies(); public int optionalUnencodable(); }
+    public int optionalMarkerCopies(); public int optionalMarkerCopiesDropped(); public int optionalUnencodable(); }
 public enum PayloadFormat {
     FABRIC_RECIPE_SYNC("fabric:recipe_sync"), NEOFORGE_RECIPE_CONTENT("neoforge:recipe_content");
     public String channel(); public boolean supports(int clientProtocol);

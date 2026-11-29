@@ -60,11 +60,14 @@ version.
   barriers named *Not craftable* / *不支持合成* and a line telling how it is obtained. Recipes larger than 3×3 (some
   addon workbenches) are shown the same way, with an explanation. An item whose own recipe type has no machine but
   that some machine produces gets that machine recipe instead.
-- **All server recipes**: vanilla recipes (including shulker box and bundle dyeing and map cloning) and recipes
-  registered by other plugins are sent too (each source can be switched off). Recipes without fixed ingredients are
+- **All server recipes**: vanilla recipes (including shulker box and bundle dyeing and map cloning, which is shown
+  once per number of maps like in the vanilla recipe book) and recipes registered by other plugins are sent too (each
+  source can be switched off). Recipes without fixed ingredients are
   not sent, see the [FAQ](#some-vanilla-recipes-are-missing-from-jei).
 
-All texts come from language files. English and Simplified Chinese are included, and other languages can be added.
+All texts come from language files, including the details of `/slimefuntojei status` and `player`; only the build log
+lines under *Last build* (copied from the console) and technical values such as protocol numbers, config keys and error
+messages stay as they are. English and Simplified Chinese are included, and other languages can be added.
 
 ### Search Slimefun items by name
 
@@ -332,7 +335,7 @@ Keys marked *reserved* are read but not used by this version.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `payload.max-bytes` | `1000000` | Size cap per payload (clients and proxies reject custom packets over 1 MiB; at most `1040000`). Bigger recipe sets drop details first (ingredient lore; heads and glint on ingredients; most result lore; the Locked grid becomes one named cell plus eight plain wool; the rest of the result lore; heads on results). Only then is machine work left out, and only as much as needed: the console and `/slimefuntojei status` then show a WARNING with the number of machine-work recipes left out (a recipe and its search-marker copy count once and are kept or left out together). |
+| `payload.max-bytes` | `1000000` | Size cap per payload (clients and proxies reject custom packets over 1 MiB; at most `1040000`). Bigger recipe sets drop details first (ingredient lore; heads and glint on ingredients; most result lore; the Locked grid becomes one named cell plus eight plain wool; the rest of the result lore; heads on results). Only then does machine work give way, and only as much as needed: first the search-marker copies of machine work (logged at INFO; the recipes stay with their real result), then machine-work recipes themselves, with a WARNING in the console and in `/slimefuntojei status` that gives the number left out (counted in recipes: a recipe's marker copy never stays without the recipe). |
 | `payload.refresh-cooldown-seconds` | `5` | Minimum time between two refreshes of one player (each refresh makes JEI reload on that client). |
 | `network.proxy-without-backend-via` | `block` | Behind BungeeCord / Velocity without ViaVersion on this server: `block` = no JEI payloads (recipe book still works); `allow` = treat every client as this server's version (only if every player really uses it). |
 | `network.max-via-steps` | `8` | Longest ViaVersion / ViaBackwards chain used to translate ids for one client version. |
@@ -342,7 +345,7 @@ Keys marked *reserved* are read but not used by this version.
 | Key | Default | Meaning |
 |---|---|---|
 | `search-index.enabled` | `true` | Write the marker-enchantment data pack (see [search](#search-slimefun-items-by-name)). |
-| `search-index.real-results` | `true` | Keep each recipe with the real result item as well as the marker-book copy. If off, only the marker book has the recipe. |
+| `search-index.real-results` | `true` | Keep each recipe with the real result item as well as the marker-book copy. If off, only the marker book has the recipe; this also removes the extra copy per marked recipe from 26.x JEI payloads, which roughly halves what the search index adds to their size. |
 | `search-index.guard-talisman` | `true` | Keep Slimefun's Magician Talisman from rolling marker enchantments (in memory only). |
 | `transfer.enabled` | `true` | JEI's "+" button. |
 | `transfer.cooldown-ms` | `150` | Minimum time between two transfers of one player. |
@@ -367,7 +370,7 @@ and so on.
 |---|---|---|
 | `/slimefuntojei` or `help` | `slimefuntojei.command` | Help. |
 | `/slimefuntojei status` | `slimefuntojei.command.status` | Server, Slimefun and Via detection; each feature on or off with the reason; the last build per client version; online players with loader, version and the targets they get. |
-| `/slimefuntojei player <name>` | `slimefuntojei.command.player` | What was detected for one player: brand, loader, version, announced channels, and per target "sent" or why not. The JEI lines show only this player's protocol: detail level, bytes sent, search markers and that protocol's machine-work count. |
+| `/slimefuntojei player <name>` | `slimefuntojei.command.player` | What was detected for one player: brand, loader, version, announced channels, and per target what this player holds or why it gets nothing. The JEI lines show only this player's protocol: bytes sent, detail level, search markers and that protocol's machine-work count, and say so when the client registered no JEI channel (JEI is probably not installed). The REI line shows whether the display sync goes to this client and how many vanilla and search copies it holds; the recipe-book line how many entries it holds. Protocol lists and build totals are in `status`. |
 | `/slimefuntojei reload` | `slimefuntojei.command.reload` | Reload `config.yml` and the language files, restart the services and rebuild. |
 | `/slimefuntojei rebuild` | `slimefuntojei.command.reload` | Rebuild the recipe data now. |
 | `/slimefuntojei refresh <player\|*>` | `slimefuntojei.command.refresh` | Send the recipe data again (even if unchanged). |
@@ -466,9 +469,10 @@ error. Cheat packets are answered with "no cheat permission" and an inventory re
 #### JEI says "this server does not provide recipes" or shows no Slimefun recipes
 
 Run `/slimefuntojei player <name>` and look at the JEI line:
-- *brand ...*: the client did not report a Fabric brand (see `targets.fabric-jei.brands`);
-- *protocol ... not verified*: this client version gets no JEI payload in this build (see [clients](#clients));
-- *no permission slimefuntojei.sync*: the player is excluded.
+- *client brand ...*: the client did not report a Fabric brand (see `targets.fabric-jei.brands`);
+- *protocol ... is not verified*: this client version gets no JEI payload in this build (see [clients](#clients));
+- *no permission slimefuntojei.sync*: the player is excluded;
+- *the client registered no JEI channel*: the payload was sent, but the client has no JEI (or JEI failed to load).
 
 Also check that the player has Fabric API (Fabric JEI reads recipes through it), that Via is installed on this server
 when the network uses a proxy, and that `/slimefuntojei status` shows the JEI target on.
@@ -519,9 +523,15 @@ machine line. A locked recipe shows nine black wool and the "Recipe locked" line
 #### Machine work is missing in Fabric JEI
 
 Large Slimefun installations can hit `payload.max-bytes`. The plugin first drops details and makes the *Locked* grid
-smaller; only if that is not enough does it leave out part of the machine work. The console and `/slimefuntojei status`
+smaller. If that is not enough, it leaves out the search-marker copies of machine work (the recipes stay with their real
+result; INFO in the console), and only then part of the machine work itself. The console and `/slimefuntojei status`
 then show "machine work cut for size" with the number of recipes kept and in total (the recipe book always has all of
-it); `/slimefuntojei player <name>` shows the count for that player's version. Hide addons or items you do not need
+it); `/slimefuntojei player <name>` shows the count for that player's version.
+
+On 26.x clients the search index is what makes the payload large: every recipe whose result has a marker is sent twice,
+once with the real result and once with the marker book, which roughly doubles the worst case. If space is tight, set
+`search-index.real-results: false` (each such recipe is then sent once, with the marker book as its result; R on the
+plain base item no longer lists it) or turn the search index off. Also hide addons or items you do not need
 (`exclude-addons`, `exclude-items`), keep `merge-machine-recipes` on, or raise `payload.max-bytes` (at most `1040000`).
 On a client version older than the server, machine work that uses items the version does not have is never sent; the
 console lists it at INFO, and the status shows it without a warning ([clients](#clients)).

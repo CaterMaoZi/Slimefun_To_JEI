@@ -3,6 +3,7 @@
 package io.github.slimefuntojei.target.neoforge;
 
 import io.github.slimefuntojei.config.Lang;
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.config.Settings;
 import io.github.slimefuntojei.encode.CompiledPayload;
 import io.github.slimefuntojei.encode.PayloadFormat;
@@ -16,6 +17,7 @@ import io.github.slimefuntojei.platform.Nms;
 import io.github.slimefuntojei.platform.ServerShape;
 import io.github.slimefuntojei.sync.Generation;
 import io.github.slimefuntojei.target.ClientTarget;
+import io.github.slimefuntojei.target.Notes;
 import io.github.slimefuntojei.target.Refresh;
 import io.github.slimefuntojei.target.fabric.PayloadNotes;
 import org.bukkit.entity.Player;
@@ -101,7 +103,7 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     private volatile Set<String> lockKeys = Set.of();
     private volatile byte[] registerBytes;
     private volatile List<String> registerChannels = List.of();
-    private volatile String status = "not built yet";
+    private volatile Msg status = Notes.NOT_BUILT;
     private final Map<UUID, Set<String>> remembered = new ConcurrentHashMap<>();
 
     /** {@code proxyBlocked}: proxy mode without Via on this server and {@code network.proxy-without-backend-via: block}. */
@@ -168,23 +170,23 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     }
 
     @Override
-    public String status() {
-        if (!cfg.target().enabled()) return "off: targets.neoforge-jei.enabled is false";
-        if (proxyBlocked) return "off: proxy mode without ViaVersion on this server";
+    public Msg status() {
+        if (!cfg.target().enabled()) return Notes.configOff("targets.neoforge-jei.enabled");
+        if (proxyBlocked) return Notes.PROXY_BLOCKED;
         return status;
     }
 
     @Override
-    public String skipReason(ClientInfo c) {
-        if (!enabled()) return "target off";
-        if (!c.syncAllowed) return "no permission slimefuntojei.sync";
-        if (c.bedrock()) return "Bedrock player";
-        if (!cfg.target().brandMatches(c.brand())) return "brand " + c.brand();
+    public Msg skipReason(ClientInfo c) {
+        if (!enabled()) return Notes.TARGET_OFF;
+        if (!c.syncAllowed) return Notes.NO_PERMISSION;
+        if (c.bedrock()) return Notes.BEDROCK;
+        if (!cfg.target().brandMatches(c.brand())) return Notes.brand(c.brand());
         if (!allowedProtocols().contains(c.protocol())) {
             if (c.protocol() > 0 && c.protocol() < io.github.slimefuntojei.encode.NeoForgeTables.MIN_PROTOCOL) {
-                return "protocol " + c.protocol() + ": JEI reads the recipe-book entries (through ViaBackwards)";
+                return Msg.of("reason.neoforge-legacy", "protocol", c.protocol());
             }
-            return "protocol " + c.protocol() + " not verified";
+            return Notes.protocolNotVerified(c.protocol());
         }
         return null;
     }
@@ -235,6 +237,11 @@ public final class NeoForgeJeiTarget implements ClientTarget {
                             + c.problems().subList(0, Math.min(5, c.problems().size())));
                     String lacks = PayloadNotes.machineWorkUnencodable(ID, proto, c);
                     if (lacks != null) log.info(lacks);
+                    String copies = PayloadNotes.markerCopiesCut(ID, proto, c);
+                    if (copies != null) {
+                        g.line(copies);
+                        log.info(copies);
+                    }
                     String cut = PayloadNotes.machineWorkCut(ID, proto, c);
                     if (cut != null) {
                         g.line(cut);
@@ -277,24 +284,26 @@ public final class NeoForgeJeiTarget implements ClientTarget {
             registerChannels = List.of();
             registerBytes = null;
         }
-        StringBuilder s = new StringBuilder();
+        List<Msg> s = new ArrayList<>();
         if (active.isEmpty()) {
-            s.append(allowedProtocols().isEmpty() ? "on, but no verified client protocol in this build (compat/verified.yml)"
-                    : "on, no payload built: " + unavailable);
+            s.add(allowedProtocols().isEmpty() ? Notes.NO_VERIFIED_PROTOCOL : Notes.noPayload(unavailable));
         } else {
-            s.append("on: protocols ").append(active.keySet());
-            if (!unavailable.isEmpty()) s.append(", unavailable ").append(unavailable.keySet());
+            s.add(Notes.protocols(active.keySet()));
+            if (!unavailable.isEmpty()) s.add(Notes.unavailable(unavailable.keySet()));
             Map<Integer, CompiledPayload> compiled = new TreeMap<>();
             for (Map.Entry<Integer, Built> e : active.entrySet()) compiled.put(e.getKey(), e.getValue().compiled());
-            s.append(PayloadNotes.machineWorkStatus(compiled));
+            s.addAll(PayloadNotes.machineWorkStatus(compiled));
+            List<Integer> loginOnly = new ArrayList<>();
+            for (int p : active.keySet()) if (!refreshable(p)) loginOnly.add(p);
+            if (!loginOnly.isEmpty()) s.add(Msg.of("detail.neo-login-only", "protocols", loginOnly));
         }
-        if (tags == null) s.append("; live refresh off (").append(tagsProblem).append(')');
-        if (cfg.namedIngredients()) s.append("; named-ingredients is not available in this build (plain items are sent)");
+        if (tags == null) s.add(Msg.of("detail.neo-no-refresh", "reason", Msg.raw(tagsProblem)));
+        if (cfg.namedIngredients()) s.add(Msg.of("detail.neo-named-unavailable"));
         if (cfg.configPhaseRegister()) {
-            s.append(registerBytes == null ? "; no JEI channels to announce at login (transfer off)"
-                    : "; announces " + registerChannels.size() + " JEI channels at login");
+            s.add(registerBytes == null ? Msg.of("detail.neo-no-channels")
+                    : Msg.of("detail.neo-channels", "count", registerChannels.size()));
         }
-        status = s.toString();
+        status = Msg.join(s);
     }
 
     // ------------------------------------------------------------------ netty
@@ -460,16 +469,19 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     }
 
     @Override
-    public String playerStatus(ClientInfo c) {
+    public Msg playerStatus(ClientInfo c) {
         Built b = active.get(c.protocol());
-        if (b == null) return status();
+        if (b == null) {
+            String why = unavailable.get(c.protocol());
+            return why == null ? Notes.NOT_BUILT : Notes.noPayload(Map.of(c.protocol(), why));
+        }
         State st = c.stateOrNull(STATE);
         boolean newer = st != null && st.bytes != null && st.delivered != null && !Arrays.equals(st.bytes, st.delivered);
-        String extra;
+        List<Msg> extra = new ArrayList<>(1);
         if (!refreshable(c.protocol())) {
-            extra = "login only (no live refresh)" + (newer ? ", newer view (" + st.bytes.length + " bytes) at the next login" : "");
-        } else {
-            extra = newer ? "newer view pending (" + st.bytes.length + " bytes)" : "";
+            extra.add(newer ? Msg.of("detail.login-only-newer", "bytes", st.bytes.length) : Msg.of("detail.login-only"));
+        } else if (newer) {
+            extra.add(Msg.of("detail.pending", "bytes", st.bytes.length));
         }
         return PayloadNotes.player(c.protocol(), b.compiled(), b.markers(), sentBytes(c), extra);
     }

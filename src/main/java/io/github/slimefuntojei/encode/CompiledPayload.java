@@ -59,10 +59,19 @@ public final class CompiledPayload {
     private final int optionalTotal;
     private final int optionalUnencodable;
     private final String firstOptionalProblem;
+    private final int optionalMarkerCopiesTotal;
 
     CompiledPayload(PayloadFormat format, int protocol, List<Entry> entries, int skipped, List<String> problems,
                     Detail detail, int markedResults, int markedIngredients, int optionalTotal, int optionalUnencodable,
                     String firstOptionalProblem) {
+        this(format, protocol, entries, skipped, problems, detail, markedResults, markedIngredients, optionalTotal,
+                optionalUnencodable, firstOptionalProblem, -1);
+    }
+
+    /** {@code optionalMarkerCopiesTotal}: marker copies of machine work before any was left out (-1 = count them here). */
+    private CompiledPayload(PayloadFormat format, int protocol, List<Entry> entries, int skipped, List<String> problems,
+                            Detail detail, int markedResults, int markedIngredients, int optionalTotal,
+                            int optionalUnencodable, String firstOptionalProblem, int optionalMarkerCopiesTotal) {
         this.format = format;
         this.protocol = protocol;
         this.entries = List.copyOf(entries);
@@ -75,12 +84,18 @@ public final class CompiledPayload {
         this.optionalUnencodable = optionalUnencodable;
         this.firstOptionalProblem = firstOptionalProblem;
         this.worstCase = format.worstCaseSize(protocol, this.entries);
+        int copies = 0;
+        for (Entry e : this.entries) if (e.optional() && e.markerCopy()) copies++;
+        this.optionalMarkerCopiesTotal = optionalMarkerCopiesTotal < 0 ? copies : optionalMarkerCopiesTotal;
     }
 
     /**
-     * Copy at detail {@code d} that keeps every non-optional recipe and, in order, as many optional ones (machine work)
-     * as fit {@code limit} in the worst case. A recipe's entries (real result and marker copy) are kept or left out
-     * together.
+     * Copy at detail {@code d} that keeps every non-optional entry and as much machine work (optional recipes) as fits
+     * {@code limit} in the worst case. The search-marker copies of machine work go first: the real entries of the
+     * machine-work recipes are kept in order as far as they fit, and only the space left after that takes marker
+     * copies (in order, for kept recipes only). So a machine recipe is left out only when even its real entry no
+     * longer fits, and a recipe and its copy are never split the other way round. Marker copies of other recipes are
+     * part of the non-optional entries and always stay.
      */
     CompiledPayload keepOptionalWithin(int limit, Detail d) {
         List<Entry> base = new ArrayList<>();
@@ -89,21 +104,20 @@ public final class CompiledPayload {
             if (e.optional()) optional.computeIfAbsent(e.recipe(), k -> new ArrayList<>(2)).add(e);
             else base.add(e);
         }
-        int size = format.worstCaseSize(protocol, base);
+        int[] size = {format.worstCaseSize(protocol, base)};
         Set<String> groups = new HashSet<>();
         for (Entry e : base) groups.add(e.serializer());
         Set<Entry> keep = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (List<Entry> recipe : optional.values()) {
-            int cost = 0;
-            Set<String> added = new HashSet<>();
-            for (Entry e : recipe) {
-                cost += format.entryWorstSize(e);
-                if (!groups.contains(e.serializer()) && added.add(e.serializer())) cost += format.groupOverhead(e.serializer());
-            }
-            if (size + cost > limit) continue;
-            size += cost;
-            groups.addAll(added);
-            keep.addAll(recipe);
+        Set<String> keptRecipes = new HashSet<>();
+        for (Map.Entry<String, List<Entry>> recipe : optional.entrySet()) {
+            List<Entry> real = new ArrayList<>(1);
+            for (Entry e : recipe.getValue()) if (!e.markerCopy()) real.add(e);
+            if (real.isEmpty()) real.addAll(recipe.getValue());      // only a copy left (cannot happen; keep the rule simple)
+            if (fit(real, limit, size, groups, keep)) keptRecipes.add(recipe.getKey());
+        }
+        for (Map.Entry<String, List<Entry>> recipe : optional.entrySet()) {
+            if (!keptRecipes.contains(recipe.getKey())) continue;
+            for (Entry e : recipe.getValue()) if (e.markerCopy() && !keep.contains(e)) fit(List.of(e), limit, size, groups, keep);
         }
         List<Entry> kept = new ArrayList<>();
         int marked = 0;
@@ -114,7 +128,22 @@ public final class CompiledPayload {
             }
         }
         return new CompiledPayload(format, protocol, kept, skipped, problems, d, marked, markedIngredients, optionalTotal,
-                optionalUnencodable, firstOptionalProblem);
+                optionalUnencodable, firstOptionalProblem, optionalMarkerCopiesTotal);
+    }
+
+    /** Adds {@code add} to {@code keep} when it fits {@code limit} (worst case incl. new serializer groups). */
+    private boolean fit(List<Entry> add, int limit, int[] size, Set<String> groups, Set<Entry> keep) {
+        int cost = 0;
+        Set<String> added = new HashSet<>();
+        for (Entry e : add) {
+            cost += format.entryWorstSize(e);
+            if (!groups.contains(e.serializer()) && added.add(e.serializer())) cost += format.groupOverhead(e.serializer());
+        }
+        if (size[0] + cost > limit) return false;
+        size[0] += cost;
+        groups.addAll(added);
+        keep.addAll(add);
+        return true;
     }
 
     /** Machine-work recipes this client version can be sent (before any was left out for size). */
@@ -139,6 +168,19 @@ public final class CompiledPayload {
         int n = 0;
         for (Entry e : entries) if (e.optional() && e.markerCopy()) n++;
         return n;
+    }
+
+    /**
+     * Search-marker copies of machine-work recipes left out because the payload limit was reached (they go before any
+     * machine-work recipe; the copies of recipes left out are counted too). Not part of {@link #optionalDropped}.
+     */
+    public int optionalMarkerCopiesDropped() {
+        return Math.max(0, optionalMarkerCopiesTotal - optionalMarkerCopies());
+    }
+
+    /** Search-marker copies of machine work before any was left out for size. */
+    public int optionalMarkerCopiesTotal() {
+        return optionalMarkerCopiesTotal;
     }
 
     /**

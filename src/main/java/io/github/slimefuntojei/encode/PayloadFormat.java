@@ -259,9 +259,10 @@ public enum PayloadFormat {
 
     /**
      * {@link #compile} at the first detail level whose worst case fits {@code maxBytes}. Machine work (optional recipes)
-     * is the last thing to go: if no level with all of it fits, the last level keeps as much of it as fits
-     * ({@link CompiledPayload#optionalDropped}, counted per recipe); throws when even the payload without machine work
-     * is too large. Only that last step leaves machine work out for size.
+     * is the last thing to go: if no level with all of it fits, the last level first leaves out the search-marker
+     * copies of machine work ({@link CompiledPayload#optionalMarkerCopiesDropped}), then keeps as many machine-work
+     * recipes as fit ({@link CompiledPayload#optionalDropped}, counted per recipe); throws when even the payload without
+     * machine work is too large. Only that last step leaves machine work out for size.
      */
     public CompiledPayload compileWithin(RecipeSet set, IdTable ids, SearchOptions s, Placeholders ph,
                                          boolean namedIngredients, int maxBytes) {

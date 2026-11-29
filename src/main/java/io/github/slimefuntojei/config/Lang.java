@@ -219,6 +219,70 @@ public final class Lang implements RecipeTexts {
         return PlainTextComponentSerializer.plainText().serialize(MM.deserialize(raw(code, key), TagResolver.resolver(args)));
     }
 
+    /** {@code m} as plain text in the language of {@code to}. */
+    public String render(CommandSender to, Msg m) {
+        return render(codeFor(to), m);
+    }
+
+    /** {@code m} as plain text in the default language (console log lines). */
+    public String render(Msg m) {
+        return render(code, m);
+    }
+
+    /** {@code m} in language {@code lang} (tests). */
+    public String renderIn(String lang, Msg m) {
+        return render(lang, m);
+    }
+
+    private String render(String lang, Msg m) {
+        if (m == null) return "";
+        if (m.rawText() != null) return m.rawText();
+        if (m.parts() != null) {
+            String sep = raw(lang, "detail.separator");
+            StringBuilder b = new StringBuilder();
+            for (Msg p : m.parts()) {
+                String s = render(lang, p);
+                if (s.isEmpty()) continue;
+                if (!b.isEmpty()) b.append(sep);
+                b.append(s);
+            }
+            return b.toString();
+        }
+        Object[] a = m.args();
+        TagResolver[] r = new TagResolver[a.length / 2];
+        for (int i = 0; i + 1 < a.length; i += 2) r[i / 2] = Placeholder.unparsed(String.valueOf(a[i]), value(lang, a[i + 1]));
+        return PlainTextComponentSerializer.plainText().serialize(MM.deserialize(raw(lang, m.key()), TagResolver.resolver(r)));
+    }
+
+    private String value(String lang, Object v) {
+        if (v instanceof Msg m) return render(lang, m);
+        if (v instanceof java.util.Collection<?> c) {
+            String sep = raw(lang, "detail.list-separator");
+            StringBuilder b = new StringBuilder();
+            for (Object x : c) {
+                if (!b.isEmpty()) b.append(sep);
+                b.append(value(lang, x));
+            }
+            return b.toString();
+        }
+        if (v instanceof Map<?, ?> map) {
+            String sep = raw(lang, "detail.list-separator");
+            StringBuilder b = new StringBuilder();
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                if (!b.isEmpty()) b.append(sep);
+                b.append(value(lang, e.getKey())).append(' ').append(value(lang, e.getValue()));
+            }
+            return b.toString();
+        }
+        return String.valueOf(v);
+    }
+
+    /** True when {@code key} exists in the default language chain (tests). */
+    public boolean has(String key) {
+        Chain c = chains.get(code);
+        return c != null && c.get(key) != null;
+    }
+
     /** Every key of a language (tests: identical key sets). */
     public static java.util.Set<String> keys(YamlConfiguration y) {
         java.util.Set<String> out = new java.util.TreeSet<>();

@@ -2,6 +2,8 @@
 // Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.encode;
 
+import io.github.slimefuntojei.config.Lang;
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.ids.MapIdTable;
 import io.github.slimefuntojei.model.Display;
 import io.github.slimefuntojei.model.Items;
@@ -182,7 +184,9 @@ class PayloadBudgetTest {
         assertEquals(40, all.optionalMarkerCopies());
         assertEquals(0, all.optionalDropped());
         assertNull(PayloadNotes.machineWorkCut("fabric-jei", 777, all));
-        assertEquals("", PayloadNotes.machineWorkStatus(Map.of(777, all)));
+        assertNull(PayloadNotes.markerCopiesCut("fabric-jei", 777, all));
+        assertTrue(PayloadNotes.machineWorkStatus(Map.of(777, all)).isEmpty());
+        assertEquals(0, all.optionalMarkerCopiesDropped());
         Map<String, Object> meta = new LinkedHashMap<>();
         PayloadNotes.dumpMeta(meta, all);
         assertEquals("40/40", meta.get("machineWork"), "the sidecar counts recipes (was \"80/40\")");
@@ -190,39 +194,77 @@ class PayloadBudgetTest {
         assertEquals(0, meta.get("machineWorkCut"));
     }
 
+    static final Lang EN = Lang.of("en_us", Map.of(), false);
+    static final Lang ZH = Lang.of("zh_cn", Map.of(), false);
+
+    static String en(List<Msg> parts) {
+        return EN.render(Msg.join(parts));
+    }
+
+    /** R2B-N2: at the size limit the marker copies of machine work go first; machine recipes go only after all of them. */
     @Test
-    void aSmallCutWithMarkersIsReportedPerRecipe() throws Exception {
+    void markerCopiesOfMachineWorkGoBeforeMachineWork() throws Exception {
         RecipeSet s = markedSet(20, 40);
         MapIdTable ids = markerIds(40);
         int full = PayloadFormat.FABRIC_RECIPE_SYNC.compile(s, ids, Detail.of(Detail.MAX_LEVEL - 1), SearchOptions.DEFAULT, PH, false)
                 .worstCaseSize();
-        // one byte short: exactly one recipe (both of its entries) has to go, far fewer than the 40 marker copies
+        int none = PayloadFormat.FABRIC_RECIPE_SYNC.compile(s, ids, Detail.of(Detail.MAX_LEVEL), SearchOptions.DEFAULT, PH, false)
+                .worstCaseSize();
+        int perRecipe = (full - none) / 40;               // real entry + marker copy
+        // one byte short: one marker copy goes, every machine recipe stays
         CompiledPayload one = PayloadFormat.FABRIC_RECIPE_SYNC.compileWithin(s, ids, SearchOptions.DEFAULT, PH, false, full - 1);
         assertEquals(Detail.MAX_LEVEL, one.detail().level());
-        assertEquals(39, one.optionalKept());
-        assertEquals(1, one.optionalDropped());
-        assertEquals(20 + 78, one.recipes(), "the dropped recipe's real entry and marker copy went together");
-        machineEntries(one).forEach((id, n) -> assertEquals(2, n, id + " kept with both entries"));
-        String warn = PayloadNotes.machineWorkCut("fabric-jei", 777, one);
-        assertNotNull(warn, "a cut smaller than the number of marker copies still warns");
-        assertTrue(warn.contains("1 of 40 machine-work recipes are not sent"), warn);
-        assertTrue(PayloadNotes.machineWorkStatus(Map.of(777, one)).contains("{777=39/40}"));
+        assertEquals(40, one.optionalKept());
+        assertEquals(0, one.optionalDropped());
+        assertEquals(39, one.optionalMarkerCopies());
+        assertEquals(1, one.optionalMarkerCopiesDropped());
+        assertEquals(40, one.optionalMarkerCopiesTotal());
+        assertNull(PayloadNotes.machineWorkCut("fabric-jei", 777, one), "no machine-work WARNING for a marker copy");
+        String info = PayloadNotes.markerCopiesCut("fabric-jei", 777, one);
+        assertNotNull(info);
+        assertTrue(info.contains("1 of 40 search-marker copies of machine work are not sent"), info);
+        assertEquals("search-marker copies of machine work left out for size (protocol left out/total): 777 1/40",
+                en(PayloadNotes.machineWorkStatus(Map.of(777, one))));
         Map<String, Object> meta = new LinkedHashMap<>();
         PayloadNotes.dumpMeta(meta, one);
-        assertEquals("39/40", meta.get("machineWork"));
-        assertEquals(1, meta.get("machineWorkCut"));
-        // a larger cut: about a quarter of the machine work
-        int perRecipe = (full - PayloadFormat.FABRIC_RECIPE_SYNC.compile(s, ids, Detail.of(Detail.MAX_LEVEL), SearchOptions.DEFAULT,
-                PH, false).worstCaseSize()) / 40;
+        assertEquals("40/40", meta.get("machineWork"));
+        assertEquals(0, meta.get("machineWorkCut"));
+        assertEquals(1, meta.get("machineWorkMarkerCopiesCut"));
+        // ten recipes' worth short: about twenty copies go, still no machine recipe
         CompiledPayload more = PayloadFormat.FABRIC_RECIPE_SYNC.compileWithin(s, ids, SearchOptions.DEFAULT, PH, false,
                 full - 10 * perRecipe);
-        assertTrue(more.optionalDropped() >= 9 && more.optionalDropped() <= 11, "dropped " + more.optionalDropped());
-        assertEquals(40 - more.optionalDropped(), more.optionalKept());
-        assertEquals(more.optionalKept(), more.optionalMarkerCopies());
-        assertEquals(20 + 2 * more.optionalKept(), more.recipes());
-        assertTrue(PayloadNotes.machineWorkCut("fabric-jei", 777, more).contains(more.optionalDropped() + " of 40 "));
-        PayloadWalker w = PayloadWalker.walk(more.assemble(LockView.NONE), Wire.V26, COMPS, 20);
-        assertEquals(more.recipes(), w.recipes.size(), "the trimmed payload decodes completely");
+        assertEquals(40, more.optionalKept());
+        assertTrue(more.optionalMarkerCopiesDropped() >= 15 && more.optionalMarkerCopiesDropped() <= 25,
+                "copies dropped " + more.optionalMarkerCopiesDropped());
+        assertEquals(20 + 40 + more.optionalMarkerCopies(), more.recipes());
+        // below the size without any copy: machine recipes go now, and no copy of a dropped recipe stays
+        CompiledPayload level5 = PayloadFormat.FABRIC_RECIPE_SYNC.compile(s, ids, Detail.of(Detail.MAX_LEVEL - 1), SearchOptions.DEFAULT,
+                PH, false);
+        int copyCost = 0, realCost = 0;
+        for (CompiledPayload.Entry e : level5.entries()) {
+            if (!e.optional()) continue;
+            if (e.markerCopy()) copyCost += PayloadFormat.FABRIC_RECIPE_SYNC.entryWorstSize(e);
+            else realCost += PayloadFormat.FABRIC_RECIPE_SYNC.entryWorstSize(e);
+        }
+        int realOnly = full - copyCost;
+        CompiledPayload cut = PayloadFormat.FABRIC_RECIPE_SYNC.compileWithin(s, ids, SearchOptions.DEFAULT, PH, false,
+                realOnly - 5 * (realCost / 40));
+        assertTrue(cut.optionalDropped() >= 3 && cut.optionalDropped() <= 7, "dropped " + cut.optionalDropped());
+        assertTrue(cut.optionalMarkerCopies() <= 1, "copies left " + cut.optionalMarkerCopies());
+        assertEquals(40 - cut.optionalMarkerCopies(), cut.optionalMarkerCopiesDropped());
+        java.util.Set<String> real = new java.util.HashSet<>();
+        for (CompiledPayload.Entry e : cut.entries()) if (e.optional() && !e.markerCopy()) real.add(e.recipe());
+        for (CompiledPayload.Entry e : cut.entries()) {
+            if (e.markerCopy()) assertTrue(real.contains(e.recipe()), e.id() + " kept without its real entry");
+        }
+        String warn = PayloadNotes.machineWorkCut("fabric-jei", 777, cut);
+        assertNotNull(warn);
+        assertTrue(warn.contains(cut.optionalDropped() + " of 40 machine-work recipes are not sent"), warn);
+        assertNull(PayloadNotes.markerCopiesCut("fabric-jei", 777, cut), "the WARNING covers it");
+        String status = en(PayloadNotes.machineWorkStatus(Map.of(777, cut)));
+        assertTrue(status.startsWith("WARNING: machine work cut for size (protocol recipes kept/total): 777 " + cut.optionalKept() + "/40"), status);
+        PayloadWalker w = PayloadWalker.walk(cut.assemble(LockView.NONE), Wire.V26, COMPS, 20);
+        assertEquals(cut.recipes(), w.recipes.size(), "the trimmed payload decodes completely");
     }
 
     @Test
@@ -247,9 +289,9 @@ class PayloadBudgetTest {
             assertNotNull(info);
             assertTrue(info.contains("3 machine-work recipes use items or data this client version does not have"), info);
             assertTrue(info.contains("slimefuntojei:sfm/new_machine/0"), info);
-            String status = PayloadNotes.machineWorkStatus(Map.of(777, c));
+            String status = en(PayloadNotes.machineWorkStatus(Map.of(777, c)));
             assertFalse(status.contains("WARNING"), status);
-            assertTrue(status.contains("{777=3}"), status);
+            assertEquals("machine-work recipes not sent because the client version lacks their items (protocol count): 777 3", status);
         }
         // a level that leaves machine work out counts it the same way (all of it cut by that level)
         CompiledPayload none = PayloadFormat.FABRIC_RECIPE_SYNC.compile(s, ids(777), Detail.of(Detail.MAX_LEVEL), SearchOptions.DEFAULT,
@@ -263,9 +305,15 @@ class PayloadBudgetTest {
     void playerLineShowsOnlyThatProtocol() {
         CompiledPayload c = PayloadFormat.FABRIC_RECIPE_SYNC.compileWithin(markedSet(2, 3), markerIds(3), SearchOptions.DEFAULT,
                 PH, false, PayloadFormat.MAX_ALLOWED_BYTES);
-        String line = PayloadNotes.player(774, c, "on", 1234, "");
-        assertEquals("protocol 774, detail 0, 1234 bytes sent, markers on, machine work 3/3 (+3 marker copies)", line);
-        assertEquals("protocol 774, detail 0, nothing sent yet, markers on, machine work 3/3 (+3 marker copies); login only",
-                PayloadNotes.player(774, c, "on", 0, "login only"));
+        assertEquals("protocol 774 payload sent, 1234 bytes; detail level 0; search markers on; "
+                + "machine work 3/3 recipes, plus 3 search-marker copies", EN.render(PayloadNotes.player(774, c, "on", 1234, List.of())));
+        assertEquals("nothing sent yet (protocol 774); detail level 0; search markers on; "
+                        + "machine work 3/3 recipes, plus 3 search-marker copies; sent at login only (no live refresh)",
+                EN.render(PayloadNotes.player(774, c, "on", 0, List.of(Msg.of("detail.login-only")))));
+        // R2B-N3: Chinese without English details, without "on:", without nested brackets
+        String zh = ZH.render(PayloadNotes.player(775, c, "off (markers not verified for 775)", 658048,
+                List.of(Msg.of("detail.pending", "bytes", 659522))));
+        assertEquals("已发送协议 775 的数据包，共 658048 字节；细节级别 0；搜索标记未启用：该客户端版本未经验证；"
+                + "机器加工配方 3/3 条，另有搜索标记副本 3 条；新数据包（659522 字节）将随下次配方更新发送", zh);
     }
 }

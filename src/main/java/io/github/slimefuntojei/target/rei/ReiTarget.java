@@ -2,6 +2,7 @@
 // Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.rei;
 
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.config.Settings;
 import io.github.slimefuntojei.ids.IdTables;
 import io.github.slimefuntojei.model.LockView;
@@ -14,6 +15,7 @@ import io.github.slimefuntojei.platform.Scheduler;
 import io.github.slimefuntojei.platform.ServerShape;
 import io.github.slimefuntojei.sync.Generation;
 import io.github.slimefuntojei.target.ClientTarget;
+import io.github.slimefuntojei.target.Notes;
 import io.github.slimefuntojei.target.Refresh;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
@@ -85,6 +87,11 @@ public final class ReiTarget implements ClientTarget, Listener {
         volatile Object[] ghosts = new Object[0];
         volatile boolean scheduled;
         volatile String last = "nothing sent";
+        /** Display-sync packets written to this connection. */
+        final AtomicInteger syncs = new AtomicInteger();
+        /** Copies the client holds after the last successful send (-1 = unknown after a failed send). */
+        volatile int heldVanilla;
+        volatile int heldSearch;
     }
 
     /** What one client gets from this target right now. */
@@ -113,7 +120,7 @@ public final class ReiTarget implements ClientTarget, Listener {
 
     private volatile Active active = Active.NONE;
     private Active pending;
-    private volatile String status = "not built yet";
+    private volatile Msg status = Notes.NOT_BUILT;
     private Scheduler.Task check;
     private boolean listening;
     private volatile boolean stopped;
@@ -149,7 +156,7 @@ public final class ReiTarget implements ClientTarget, Listener {
                 n = new ReiNms();
                 if (copiesConfigured()) s = new BukkitStacks();
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
-                why = "needs a 1.21.2+ server (" + Nms.describe(ex) + ")";
+                why = Nms.describe(ex);
                 n = null;
             }
         }
@@ -173,10 +180,10 @@ public final class ReiTarget implements ClientTarget, Listener {
     }
 
     @Override
-    public String status() {
-        if (!book.enabled()) return "off: targets.recipe-book.enabled is false (REI shows recipe-book entries only)";
-        if (nms == null) return "off: " + unavailable;
-        if (!cfg.disableLocalFallback() && !copiesConfigured()) return "off: every targets.rei / vanilla-copies option is off";
+    public Msg status() {
+        if (!book.enabled()) return Msg.of("detail.rei-book-off");
+        if (nms == null) return Notes.needsServer(unavailable);
+        if (!cfg.disableLocalFallback() && !copiesConfigured()) return Msg.of("detail.rei-all-off");
         return status;
     }
 
@@ -232,16 +239,52 @@ public final class ReiTarget implements ClientTarget, Listener {
     }
 
     @Override
-    public String skipReason(ClientInfo c) {
-        if (!enabled()) return "target off";
-        if (!c.syncAllowed) return "no permission slimefuntojei.sync";
-        if (c.bedrock() && book.skipBedrock()) return "Bedrock player";
+    public Msg skipReason(ClientInfo c) {
+        if (!enabled()) return Notes.TARGET_OFF;
+        if (!c.syncAllowed) return Notes.NO_PERMISSION;
+        if (c.bedrock() && book.skipBedrock()) return Notes.BEDROCK;
         if (displaySyncFor(c) || copiesPossible(c)) return null;
         if (reiLoader(c.loader()) && c.protocol() >= ReiPackets.FIRST_BOOK_PROTOCOL && !verified.contains(c.protocol())
                 && !settings.targets().allowUnverifiedProtocols()) {
-            return "protocol " + c.protocol() + " not verified for the REI display sync";
+            return Msg.of("reason.rei-not-verified", "protocol", c.protocol());
         }
-        return "no REI possible (loader " + c.loader() + ", protocol " + c.protocol() + ")";
+        return Msg.of("reason.rei-impossible", "loader", Msg.of(c.loader().langKey()), "protocol", c.protocol());
+    }
+
+    /**
+     * What this client got: whether the display sync goes to it (and how often it was written), the vanilla and search
+     * copies it holds now, and whether it announced REI. The protocol list and the build totals are in {@link #status}.
+     */
+    @Override
+    public Msg playerStatus(ClientInfo c) {
+        State st = c.stateOrNull(STATE);
+        Boolean rei = null;
+        Player p = c.player();
+        if (p != null) {
+            try {
+                rei = ReiPackets.announcesRei(p.getListeningPluginChannels());
+            } catch (RuntimeException ex) {
+                rei = null;
+            }
+        }
+        String order = active.markersLive() && cfg.searchCopies() ? markerProblem(c.protocol()) : null;
+        return playerText(displaySyncFor(c), st == null ? 0 : st.syncs.get(), st == null ? 0 : st.heldVanilla,
+                st == null ? 0 : st.heldSearch, rei, order);
+    }
+
+    /**
+     * The player line: display sync for this client (and how often it was written), the copies it holds (-1 =
+     * unknown), whether it announced REI (null = unknown) and why it gets no search copies ({@code markerProblem}).
+     */
+    static Msg playerText(boolean displaySync, int syncs, int vanilla, int search, Boolean reiAnnounced, String markerProblem) {
+        List<Msg> parts = new ArrayList<>(4);
+        if (!displaySync) parts.add(Msg.of("detail.rei-player-no-sync"));
+        else parts.add(syncs > 0 ? Msg.of("detail.rei-player-sync", "count", syncs) : Msg.of("detail.rei-player-sync-none"));
+        if (vanilla < 0 || search < 0) parts.add(Msg.of("detail.rei-player-copies-unknown"));
+        else parts.add(Msg.of("detail.rei-player-copies", "vanilla", vanilla, "search", search));
+        if (reiAnnounced != null) parts.add(Msg.of(reiAnnounced ? "detail.rei-announced" : "detail.rei-not-announced"));
+        if (markerProblem != null) parts.add(Msg.of("detail.rei-marker-problem", "reason", Msg.raw(markerProblem)));
+        return Msg.join(parts);
     }
 
     private Decision decide(Player p, ClientInfo c) {
@@ -300,22 +343,25 @@ public final class ReiTarget implements ClientTarget, Listener {
         }
         if (!enabled()) return;
         startListening();
-        List<String> parts = new ArrayList<>();
+        List<Msg> parts = new ArrayList<>();
         if (cfg.disableLocalFallback()) {
-            parts.add(proxyBlocked ? "display sync off (proxy mode without ViaVersion on this server)"
-                    : settings.targets().allowUnverifiedProtocols() ? "display sync for Fabric / NeoForge 1.21.2+ (UNVERIFIED protocols allowed)"
-                    : verified.isEmpty() ? "display sync off (no verified protocol in this build)"
-                    : "display sync for Fabric / NeoForge protocols " + new TreeSet<>(verified));
+            parts.add(proxyBlocked ? Msg.of("detail.rei-sync-proxy")
+                    : settings.targets().allowUnverifiedProtocols() ? Msg.of("detail.rei-sync-unverified")
+                    : verified.isEmpty() ? Msg.of("detail.rei-sync-none")
+                    : Msg.of("detail.rei-sync", "protocols", List.copyOf(new TreeSet<>(verified))));
         }
         Active a = active;
-        parts.add("vanilla copies " + book.vanillaCopies().name().toLowerCase(Locale.ROOT) + " (" + a.prepared().vanilla() + ")");
-        parts.add("search copies " + (cfg.searchCopies() ? a.prepared().search() + (a.markersLive() ? "" : ", no live markers") : "off"));
+        String mode = book.vanillaCopies().name().toLowerCase(Locale.ROOT);
+        parts.add(Msg.of("detail.rei-vanilla", "mode", Msg.of("detail.copies-mode-" + mode), "count", a.prepared().vanilla()));
+        parts.add(!cfg.searchCopies() ? Msg.of("detail.rei-search-off")
+                : a.markersLive() ? Msg.of("detail.rei-search", "count", a.prepared().search())
+                : Msg.of("detail.rei-search-no-markers"));
         String conflict = serverChannelProblem();
         if (conflict != null) {
-            parts.add("WARNING: " + conflict);
+            parts.add(Msg.of("detail.rei-conflict", "reason", Msg.raw(conflict)));
             log.warning("REI: " + conflict + ". Remove that plugin's REI channels for REI to show the recipe-book entries.");
         }
-        status = "on: " + String.join("; ", parts);
+        status = Msg.join(parts);
     }
 
     private static String serverChannelProblem() {
@@ -332,7 +378,9 @@ public final class ReiTarget implements ClientTarget, Listener {
     public List<Object> beforeRecipes(ClientInfo c, boolean first) {
         if (skipReason(c) != null || !displaySyncFor(c)) return List.of();
         try {
-            return List.of(ServerShape.get().customPayload(ReiPackets.SYNC_DISPLAYS, ReiPackets.emptyDisplaySync()));
+            List<Object> out = List.of(ServerShape.get().customPayload(ReiPackets.SYNC_DISPLAYS, ReiPackets.emptyDisplaySync()));
+            c.state(STATE, State::new).syncs.incrementAndGet();
+            return out;
         } catch (ReflectiveOperationException | RuntimeException ex) {
             return List.of();
         }
@@ -340,7 +388,10 @@ public final class ReiTarget implements ClientTarget, Listener {
 
     @Override
     public void onBookReset(ClientInfo c) {
-        c.state(STATE, State::new).resets.incrementAndGet();
+        State st = c.state(STATE, State::new);
+        st.resets.incrementAndGet();
+        st.heldVanilla = 0;                             // the client dropped every entry; the next check adds them again
+        st.heldSearch = 0;
     }
 
     @Override
@@ -416,6 +467,8 @@ public final class ReiTarget implements ClientTarget, Listener {
                 st.sent = want;
                 st.prints = prints;
                 st.ghosts = ghosts;
+                st.heldVanilla = nv;
+                st.heldSearch = ns;
                 return Refresh.UNCHANGED;
             }
             int chunk = c.protocol() > 0 && c.protocol() < ReiPackets.FIRST_BOOK_PROTOCOL ? book.legacyChunkSize() : book.chunkSize();
@@ -445,12 +498,16 @@ public final class ReiTarget implements ClientTarget, Listener {
                 st.sent = maybe;
                 st.prints = new Object[0];
                 st.generation = -1;
+                st.heldVanilla = -1;
+                st.heldSearch = -1;
                 return Refresh.FAILED;
             }
             st.sent = want;
             st.prints = prints;
             st.handledResets = resets;
             st.generation = gen;
+            st.heldVanilla = nv;
+            st.heldSearch = ns;
             if (settings.debug()) log.info("rei: " + p.getName() + " " + plan + " (" + st.last + ")");
             return Refresh.SENT;
         }
@@ -499,6 +556,8 @@ public final class ReiTarget implements ClientTarget, Listener {
             st.sent = new byte[0];
             st.ghosts = new Object[0];
             st.generation = -1;
+            st.heldVanilla = 0;
+            st.heldSearch = 0;
             if (ids.isEmpty()) return;
             try {
                 Packets.send(p, nms.removePacket(ids));

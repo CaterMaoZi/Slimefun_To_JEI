@@ -4,6 +4,7 @@ package io.github.slimefuntojei.command;
 
 import io.github.slimefuntojei.SlimeFunToJEI;
 import io.github.slimefuntojei.config.Lang;
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.ids.IdTables;
 import io.github.slimefuntojei.model.LockView;
 import io.github.slimefuntojei.net.ClientInfo;
@@ -13,6 +14,7 @@ import io.github.slimefuntojei.sync.Generation;
 import io.github.slimefuntojei.sync.SyncService;
 import io.github.slimefuntojei.target.ClientTarget;
 import io.github.slimefuntojei.target.Refresh;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
@@ -111,16 +113,20 @@ public final class AdminCommand implements TabExecutor {
         if (!sync.hooked()) {
             l.sendPlain(s, "status.feature-off", Lang.arg("name", "Netty"), Lang.arg("reason", String.valueOf(sync.hookProblem())));
         }
-        for (ClientTarget t : sync.targets()) feature(s, l.plain("feature." + t.id()), t.enabled(), t.status());
-        feature(s, l.plain("feature.search-index"), plugin.settings().searchIndex().enabled(), sync.searchSummary());
-        feature(s, l.plain("feature.transfer"), plugin.transfer() != null && plugin.settings().transfer().enabled(),
-                plugin.transfer() == null ? "off" : plugin.transfer().summary());
+        for (ClientTarget t : sync.targets()) feature(s, l.message(s, "feature." + t.id()), t.enabled(), t.status());
+        feature(s, l.message(s, "feature.search-index"), plugin.settings().searchIndex().enabled(), sync.searchStatus());
+        feature(s, l.message(s, "feature.transfer"), plugin.transfer() != null && plugin.settings().transfer().enabled(),
+                plugin.transfer() == null ? Msg.of("detail.transfer-not-running") : plugin.transfer().summary());
         Generation g = sync.current();
         if (g == null) {
             l.sendPlain(s, "status.build-none");
         } else {
-            l.sendPlain(s, "status.build", Lang.arg("summary", "generation " + g.id + " (" + g.reason + "), "
-                    + g.set.recipes().size() + " recipes " + g.set.stats() + ", " + sync.lastBuildMs() + " ms"));
+            String reasonKey = "build-reason." + g.reason.toLowerCase(Locale.ROOT).replace(' ', '-');
+            l.sendPlain(s, "status.build", Lang.arg("generation", g.id),
+                    Lang.arg("reason", l.has(reasonKey) ? l.message(s, reasonKey) : Component.text(g.reason)),
+                    Lang.arg("recipes", g.set.recipes().size()), Lang.arg("ms", sync.lastBuildMs()),
+                    Lang.arg("stats", g.set.stats()));
+            l.sendPlain(s, "status.build-log");
             for (String line : g.lines()) s.sendMessage(net.kyori.adventure.text.Component.text("  " + line,
                     net.kyori.adventure.text.format.NamedTextColor.DARK_GRAY));
         }
@@ -131,16 +137,17 @@ public final class AdminCommand implements TabExecutor {
             List<String> on = new ArrayList<>();
             if (c != null) for (ClientTarget t : sync.targets()) if (t.skipReason(c) == null) on.add(t.id());
             l.sendPlain(s, "status.player-line", Lang.arg("player", p.getName()),
-                    Lang.arg("loader", c == null ? "?" : l.plain(c.loader().langKey())),
+                    Lang.arg("loader", c == null ? Component.text("?") : l.message(s, c.loader().langKey())),
                     Lang.arg("version", c == null ? "?" : ProtocolNames.name(c.protocol())),
                     Lang.arg("protocol", c == null ? "?" : String.valueOf(c.protocol())),
                     Lang.arg("targets", String.join(", ", on)));
         }
     }
 
-    private void feature(CommandSender s, String name, boolean on, String detail) {
-        if (on) lang().sendPlain(s, "status.feature-on", Lang.arg("name", name), Lang.arg("detail", detail == null ? "" : detail));
-        else lang().sendPlain(s, "status.feature-off", Lang.arg("name", name), Lang.arg("reason", detail == null ? "" : detail));
+    private void feature(CommandSender s, Component name, boolean on, Msg detail) {
+        String text = lang().render(s, detail);
+        if (on) lang().sendPlain(s, "status.feature-on", Lang.arg("name", name), Lang.arg("detail", text));
+        else lang().sendPlain(s, "status.feature-off", Lang.arg("name", name), Lang.arg("reason", text));
     }
 
     @SuppressWarnings("deprecation")
@@ -163,14 +170,15 @@ public final class AdminCommand implements TabExecutor {
         l.sendPlain(s, "player.header", Lang.arg("player", p.getName()));
         l.sendPlain(s, "player.brand", Lang.arg("brand", c == null ? String.valueOf(p.getClientBrandName()) : String.valueOf(c.brand())));
         if (c != null) {
-            l.sendPlain(s, "player.loader", Lang.arg("loader", l.plain(c.loader().langKey())));
+            l.sendPlain(s, "player.loader", Lang.arg("loader", l.message(s, c.loader().langKey())));
             l.sendPlain(s, "player.protocol", Lang.arg("version", ProtocolNames.name(c.protocol())), Lang.arg("protocol", c.protocol()));
         }
         l.sendPlain(s, "player.channels", Lang.arg("channels", String.join(", ", new TreeSet<>(p.getListeningPluginChannels()))));
         for (ClientTarget t : sync.targets()) {
-            String why = c == null ? "no connection hook" : t.skipReason(c);
-            if (why == null) l.sendPlain(s, "player.target-on", Lang.arg("name", l.plain("feature." + t.id())), Lang.arg("detail", t.playerStatus(c)));
-            else l.sendPlain(s, "player.target-off", Lang.arg("name", l.plain("feature." + t.id())), Lang.arg("reason", why));
+            Msg why = c == null ? Msg.of("reason.no-hook") : t.skipReason(c);
+            Component name = l.message(s, "feature." + t.id());
+            if (why == null) l.sendPlain(s, "player.target-on", Lang.arg("name", name), Lang.arg("detail", l.render(s, t.playerStatus(c))));
+            else l.sendPlain(s, "player.target-off", Lang.arg("name", name), Lang.arg("reason", l.render(s, why)));
         }
         Integer sig = sync.signatureOf(p);
         l.sendPlain(s, "player.research", Lang.arg("signature", sig == null ? "-" : Integer.toHexString(sig)));
@@ -227,7 +235,8 @@ public final class AdminCommand implements TabExecutor {
         sched.entity(p, () -> {
             Refresh r = sync.refreshPlayer(p, c, true);
             if (r == Refresh.SENT) lang().send(s, "command.refresh-sent", Lang.arg("player", p.getName()));
-            else lang().send(s, "command.refresh-skipped", Lang.arg("player", p.getName()), Lang.arg("reason", r.name().toLowerCase(Locale.ROOT)));
+            else lang().send(s, "command.refresh-skipped", Lang.arg("player", p.getName()),
+                    Lang.arg("reason", lang().message(s, "refresh." + r.name().toLowerCase(Locale.ROOT))));
         });
     }
 
@@ -254,7 +263,7 @@ public final class AdminCommand implements TabExecutor {
         if (p != null) {
             ClientInfo c = sync.client(p.getUniqueId());
             if (c == null) {
-                lang().send(s, "command.dump-none", Lang.arg("reason", "no connection hook for " + p.getName()));
+                lang().send(s, "command.dump-none", Lang.arg("reason", lang().message(s, "reason.no-hook")));
                 return;
             }
             protocol = c.protocol();
@@ -273,7 +282,8 @@ public final class AdminCommand implements TabExecutor {
         }
         ClientTarget.Dump d = t.dump(protocol, locks);
         if (d == null) {
-            lang().send(s, "command.dump-none", Lang.arg("reason", t.id() + " has no payload for protocol " + protocol));
+            lang().send(s, "command.dump-none", Lang.arg("reason", lang().message(s, "command.dump-no-payload",
+                    Lang.arg("target", t.id()), Lang.arg("protocol", protocol))));
             return;
         }
         try {

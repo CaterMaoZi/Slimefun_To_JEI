@@ -190,7 +190,8 @@ public final class ReiBook {
                 min = STONECUTTER_SMITHING_PROTOCOL;
             }
         }
-        return new Copy(Kind.VANILLA, r.id(), r.id(), null, min, nms.entry(id, display, cat), display, null, null, r);
+        return new Copy(Kind.VANILLA, r.id(), io.github.slimefuntojei.model.RecipeIds.serverKey(r.id()), null, min,
+                nms.entry(id, display, cat), display, null, null, r);
     }
 
     private Copy searchCopy(Recipe r, String marker, Object lockedCell, Object lockedPrint, int id) throws Exception {

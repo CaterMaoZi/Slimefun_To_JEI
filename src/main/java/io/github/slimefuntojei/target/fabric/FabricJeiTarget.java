@@ -2,6 +2,7 @@
 // Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.fabric;
 
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.config.Settings;
 import io.github.slimefuntojei.encode.CompiledPayload;
 import io.github.slimefuntojei.encode.PayloadFormat;
@@ -14,9 +15,11 @@ import io.github.slimefuntojei.net.ClientInfo;
 import io.github.slimefuntojei.platform.ServerShape;
 import io.github.slimefuntojei.sync.Generation;
 import io.github.slimefuntojei.target.ClientTarget;
+import io.github.slimefuntojei.target.Notes;
 import io.github.slimefuntojei.target.Refresh;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,7 +67,7 @@ public final class FabricJeiTarget implements ClientTarget {
     private volatile Map<Integer, String> unavailable = Map.of();
     private Map<Integer, Built> pending;
     private Map<Integer, String> pendingOff;
-    private volatile String status = "not built yet";
+    private volatile Msg status = Notes.NOT_BUILT;
     private final Set<Integer> allowed;
 
     /** {@code proxyBlocked}: proxy mode without Via on this server and {@code network.proxy-without-backend-via: block}. */
@@ -103,19 +106,19 @@ public final class FabricJeiTarget implements ClientTarget {
     }
 
     @Override
-    public String status() {
-        if (!settings.targets().fabricJei().enabled()) return "off: targets.fabric-jei.enabled is false";
-        if (proxyBlocked) return "off: proxy mode without ViaVersion on this server";
+    public Msg status() {
+        if (!settings.targets().fabricJei().enabled()) return Notes.configOff("targets.fabric-jei.enabled");
+        if (proxyBlocked) return Notes.PROXY_BLOCKED;
         return status;
     }
 
     @Override
-    public String skipReason(ClientInfo c) {
-        if (!enabled()) return "target off";
-        if (!c.syncAllowed) return "no permission slimefuntojei.sync";
-        if (c.bedrock()) return "Bedrock player";
-        if (!settings.targets().fabricJei().brandMatches(c.brand())) return "brand " + c.brand();
-        if (!allowedProtocols().contains(c.protocol())) return "protocol " + c.protocol() + " not verified";
+    public Msg skipReason(ClientInfo c) {
+        if (!enabled()) return Notes.TARGET_OFF;
+        if (!c.syncAllowed) return Notes.NO_PERMISSION;
+        if (c.bedrock()) return Notes.BEDROCK;
+        if (!settings.targets().fabricJei().brandMatches(c.brand())) return Notes.brand(c.brand());
+        if (!allowedProtocols().contains(c.protocol())) return Notes.protocolNotVerified(c.protocol());
         return null;
     }
 
@@ -162,6 +165,11 @@ public final class FabricJeiTarget implements ClientTarget {
                             + c.problems().subList(0, Math.min(5, c.problems().size())));
                     String lacks = PayloadNotes.machineWorkUnencodable(ID, proto, c);
                     if (lacks != null) log.info(lacks);
+                    String copies = PayloadNotes.markerCopiesCut(ID, proto, c);
+                    if (copies != null) {
+                        g.line(copies);
+                        log.info(copies);
+                    }
                     String cut = PayloadNotes.machineWorkCut(ID, proto, c);
                     if (cut != null) {
                         g.line(cut);
@@ -194,11 +202,15 @@ public final class FabricJeiTarget implements ClientTarget {
             pendingOff = null;
         }
         if (!enabled()) return;
-        status = active.isEmpty()
-                ? (allowedProtocols().isEmpty() ? "on, but no verified client protocol in this build (compat/verified.yml)"
-                : "on, no payload built: " + unavailable)
-                : "on: protocols " + active.keySet() + (unavailable.isEmpty() ? "" : ", unavailable " + unavailable.keySet())
-                + PayloadNotes.machineWorkStatus(compiled(active));
+        if (active.isEmpty()) {
+            status = allowedProtocols().isEmpty() ? Notes.NO_VERIFIED_PROTOCOL : Notes.noPayload(unavailable);
+        } else {
+            List<Msg> parts = new ArrayList<>();
+            parts.add(Notes.protocols(active.keySet()));
+            if (!unavailable.isEmpty()) parts.add(Notes.unavailable(unavailable.keySet()));
+            parts.addAll(PayloadNotes.machineWorkStatus(compiled(active)));
+            status = Msg.join(parts);
+        }
     }
 
     static Map<Integer, CompiledPayload> compiled(Map<Integer, Built> built) {
@@ -208,17 +220,27 @@ public final class FabricJeiTarget implements ClientTarget {
     }
 
     @Override
-    public String playerStatus(ClientInfo c) {
+    public Msg playerStatus(ClientInfo c) {
         Built b = active.get(c.protocol());
-        if (b == null) return status();
-        return PayloadNotes.player(c.protocol(), b.compiled(), b.markers(), sentBytes(c), pendingNote(c));
+        if (b == null) {
+            String why = unavailable.get(c.protocol());
+            return why == null ? Notes.NOT_BUILT : Notes.noPayload(Map.of(c.protocol(), why));
+        }
+        boolean jei = c.player() == null || jeiPresent(c.player());
+        return PayloadNotes.player(c.protocol(), b.compiled(), b.markers(), sentBytes(c), pendingNote(c, jei));
     }
 
-    /** Note while the newest view waits for the client's JEI channels (or the next recipe update); empty otherwise. */
-    private static String pendingNote(ClientInfo c) {
+    /**
+     * Notes on what the client does not have yet: a newer view waiting for the next recipe update, or (no {@code jei:*}
+     * channel announced) for JEI's channels; without any JEI channel the client most likely has no JEI at all.
+     */
+    static List<Msg> pendingNote(ClientInfo c, boolean jeiPresent) {
         State st = c.stateOrNull(STATE);
-        return st != null && st.bytes != null && st.delivered != null && !Arrays.equals(st.bytes, st.delivered)
-                ? "newer view pending (" + st.bytes.length + " bytes)" : "";
+        boolean newer = st != null && st.bytes != null && st.delivered != null && !Arrays.equals(st.bytes, st.delivered);
+        List<Msg> out = new ArrayList<>(1);
+        if (!jeiPresent) out.add(newer ? Msg.of("detail.waiting-jei-newer", "bytes", st.bytes.length) : Msg.of("detail.no-jei-channels"));
+        else if (newer) out.add(Msg.of("detail.pending", "bytes", st.bytes.length));
+        return out;
     }
 
     // ------------------------------------------------------------------ netty

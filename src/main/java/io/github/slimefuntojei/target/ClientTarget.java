@@ -2,6 +2,7 @@
 // Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target;
 
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.model.LockView;
 import io.github.slimefuntojei.net.ClientInfo;
 import io.github.slimefuntojei.sync.Generation;
@@ -26,17 +27,24 @@ public interface ClientTarget {
     /** Stable id, also the {@code feature.<id>} language key: {@code fabric-jei}, {@code recipe-book}, …. */
     String id();
 
-    /** Null when this target applies to the client, else a short reason (shown by {@code /slimefuntojei player}). */
-    String skipReason(ClientInfo c);
-
-    /** One status line: enabled with detail, or the reason it is off. */
-    String status();
+    /**
+     * Null when this target applies to the client, else a short reason (shown by {@code /slimefuntojei player} in the
+     * reader's language, see {@link Msg}).
+     */
+    Msg skipReason(ClientInfo c);
 
     /**
-     * What this target sends to the client of {@code c} (it applies: {@link #skipReason} is null), for
-     * {@code /slimefuntojei player}; targets with per-protocol payloads show only that protocol. Default: {@link #status}.
+     * Detail of the status line ({@code /slimefuntojei status}): what is on when {@link #enabled}, else why it is off.
+     * The line itself already says on / off.
      */
-    default String playerStatus(ClientInfo c) {
+    Msg status();
+
+    /**
+     * What this client holds from this target (it applies: {@link #skipReason} is null), for
+     * {@code /slimefuntojei player}: only this player's protocol, payload and entries, never the build totals of
+     * {@link #status}. Default: {@link #status}.
+     */
+    default Msg playerStatus(ClientInfo c) {
         return status();
     }
 

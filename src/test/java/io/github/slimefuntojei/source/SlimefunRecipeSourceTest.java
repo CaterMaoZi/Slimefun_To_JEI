@@ -168,17 +168,20 @@ class SlimefunRecipeSourceTest {
         Collector stats = new Collector();
         List<Recipe> out = run(c, items, machines, stats);
         assertEquals(4, out.size(), "the crusher pair that is DUST's own recipe is not repeated");
-        Shapeless gold = (Shapeless) out.get(1);
-        assertEquals("slimefuntojei:sfm/ore_crusher/0", gold.id(), "dropped pairs use no number");
+        assertEquals("slimefuntojei:sf/dust", out.get(0).id(), "item recipes first, then machine work sorted by id");
+        Shapeless gold = (Shapeless) byPrefix(out, "slimefuntojei:sfm/ore_crusher/");
+        assertTrue(gold.id().matches("slimefuntojei:sfm/ore_crusher/[0-9a-f]{8}"), gold.id());
         assertTrue(gold.optional());
         assertEquals(Origin.MACHINE, gold.origin());
         assertEquals("sf:ORE_CRUSHER", gold.lockKey());
         assertEquals("Processed in the Ore Crusher", gold.note().plain());
         assertEquals("Also produces: [item.minecraft.gravel]", gold.result().lore().get(0).plain(),
                 "a vanilla by-product is named by its translation key (each client shows its own name)");
-        Shaped winch = (Shaped) out.get(2);
+        Shaped winch = (Shaped) byPrefix(out, "slimefuntojei:sfm/net_winch/");
         assertEquals(Origin.UNSUPPORTED, winch.origin());
-        Shaped table = assertInstanceOf(Shaped.class, out.get(3), "crafting-table multiblock keeps its grid");
+        Shaped table = assertInstanceOf(Shaped.class, byPrefix(out, "slimefuntojei:sfm/enhanced_crafting_table/"),
+                "crafting-table multiblock keeps its grid");
+        assertEquals(out.subList(1, 4).stream().map(Recipe::id).sorted().toList(), out.subList(1, 4).stream().map(Recipe::id).toList());
         assertEquals(Items.of("minecraft:stick"), table.cells().get(1));
         assertEquals("Crafted in the Enhanced Crafting Table", table.note().plain());
         assertEquals(2, stats.stats().get("machine"));
@@ -197,17 +200,18 @@ class SlimefunRecipeSourceTest {
         Collector stats = new Collector();
         List<Recipe> out = run(cfg(""), List.of(), machines, stats);
         assertEquals(2, out.size(), "ore -> ingot once for all three tiers, sand -> glass once");
-        Shapeless ingotWork = (Shapeless) out.get(0);
-        assertEquals("slimefuntojei:sfm/electric_furnace/0", ingotWork.id());
+        Shapeless ingotWork = (Shapeless) out.stream().filter(r -> r.lockKey().contains("|")).findFirst().orElseThrow();
+        Recipe glassWork = out.stream().filter(r -> !r.lockKey().contains("|")).findFirst().orElseThrow();
+        assertTrue(ingotWork.id().matches("slimefuntojei:sfm/electric_furnace/[0-9a-f]{8}"), "first machine id in order: " + ingotWork.id());
         assertEquals("Processed in the Electric Furnace / Electric Furnace II / Electric Furnace III", ingotWork.note().plain());
         assertEquals("sf:ELECTRIC_FURNACE|sf:ELECTRIC_FURNACE_2|sf:ELECTRIC_FURNACE_3", ingotWork.lockKey());
-        assertEquals("sf:ELECTRIC_FURNACE", out.get(1).lockKey(), "one machine: its own key");
+        assertEquals("sf:ELECTRIC_FURNACE", glassWork.lockKey(), "one machine: its own key");
         assertEquals(2, stats.stats().get("machine"));
         assertEquals(2, stats.stats().get("machine_merged"));
         // locked only while every one of the machines is locked
         io.github.slimefuntojei.model.LockView tier2Unlocked = io.github.slimefuntojei.model.LockKeys.aware(k -> !k.equals("sf:ELECTRIC_FURNACE_2"));
         assertTrue(!tier2Unlocked.locked(ingotWork.lockKey()));
-        assertTrue(tier2Unlocked.locked(out.get(1).lockKey()));
+        assertTrue(tier2Unlocked.locked(glassWork.lockKey()));
         assertTrue(io.github.slimefuntojei.model.LockKeys.aware(k -> true).locked(ingotWork.lockKey()));
         // switched off: one recipe per machine
         List<Recipe> separate = run(cfg("sources:\n  slimefun:\n    merge-machine-recipes: false\n"), List.of(), machines, new Collector());
@@ -225,11 +229,60 @@ class SlimefunRecipeSourceTest {
                 List.of(Display.plain("minecraft:coal", 1)), List.of(sf("FUEL", "minecraft:paper", 1)), SfMachineRecipe.Kind.CONTAINER, true));
         Collector stats = new Collector();
         List<Recipe> out = run(cfg(""), items, machines, stats);
-        assertEquals(List.of("slimefuntojei:sfu/salt", "slimefuntojei:sfm/refinery/0"), out.stream().map(Recipe::id).toList(),
-                "FUEL has the machine recipe only, SALT stays not craftable");
+        assertEquals(2, out.size());
+        assertEquals("slimefuntojei:sfu/salt", out.get(0).id(), "SALT stays not craftable");
+        assertTrue(out.get(1).id().matches("slimefuntojei:sfm/refinery/[0-9a-f]{8}"), "FUEL has the machine recipe only");
         assertEquals(1, stats.stats().get("unsupported_made_by_machine"));
         List<Recipe> excluded = run(cfg("sources:\n  slimefun:\n    exclude-items: ['SAL*']\n"), items, machines, new Collector());
-        assertEquals(List.of("slimefuntojei:sfm/refinery/0"), excluded.stream().map(Recipe::id).toList(), "exclude-items wildcard");
+        assertEquals(List.of(out.get(1).id()), excluded.stream().map(Recipe::id).toList(), "exclude-items wildcard, same id");
+    }
+
+    static Recipe byPrefix(List<Recipe> out, String prefix) {
+        return out.stream().filter(r -> r.id().startsWith(prefix)).findFirst().orElseThrow(() -> new AssertionError(prefix));
+    }
+
+    /**
+     * R2B-N1: Slimefun builds some machine lists in a different order on every start; the machine-work ids (and the
+     * order of the machine work) must not depend on it, also for equal items with other names and for merged tiers.
+     */
+    @Test
+    void machineWorkIdsDoNotDependOnTheListOrder() throws Exception {
+        Display log = Display.plain("minecraft:oak_log", 1), planks = Display.plain("minecraft:oak_planks", 6);
+        Display named = new Display("minecraft:oak_planks", 6, Text.legacy("&6Fine Planks"), false, List.of(), false, null, null, null);
+        Display other = new Display("minecraft:oak_planks", 6, Text.legacy("&6Rough Planks"), false, List.of(), false, null, null, null);
+        List<SfMachineRecipe> machines = new ArrayList<>();
+        for (String wood : List.of("oak", "birch", "spruce", "jungle", "acacia", "dark_oak", "mangrove", "cherry")) {
+            machines.add(new SfMachineRecipe("TABLE_SAW", "Table Saw", "Slimefun", List.of(Display.plain("minecraft:" + wood + "_log", 1)),
+                    List.of(Display.plain("minecraft:" + wood + "_planks", 6)), SfMachineRecipe.Kind.MULTIBLOCK, true));
+        }
+        // same items, other display: equal hash, numbered by the full display
+        machines.add(new SfMachineRecipe("TABLE_SAW", "Table Saw", "Slimefun", List.of(log), List.of(named), SfMachineRecipe.Kind.MULTIBLOCK, true));
+        machines.add(new SfMachineRecipe("TABLE_SAW", "Table Saw", "Slimefun", List.of(log), List.of(other), SfMachineRecipe.Kind.MULTIBLOCK, true));
+        for (String m : List.of("ELECTRIC_FURNACE", "ELECTRIC_FURNACE_2", "ELECTRIC_FURNACE_3")) {
+            machines.add(new SfMachineRecipe(m, m, "Slimefun", List.of(Display.plain("minecraft:sand", 1)),
+                    List.of(Display.plain("minecraft:glass", 1)), SfMachineRecipe.Kind.CONTAINER, true));
+            machines.add(new SfMachineRecipe(m, m, "Slimefun", List.of(Display.plain("minecraft:cobblestone", 1)),
+                    List.of(Display.plain("minecraft:stone", 1)), SfMachineRecipe.Kind.CONTAINER, true));
+        }
+        List<Recipe> first = run(cfg(""), List.of(), machines, new Collector());
+        assertEquals(8 + 2 + 2, first.size(), "oak log -> planks is listed once per display: plain, fine, rough");
+        assertEquals(first.size(), first.stream().map(Recipe::id).distinct().count());
+        assertTrue(first.stream().anyMatch(r -> r.id().matches("slimefuntojei:sfm/table_saw/[0-9a-f]{8}_2")), "equal hashes get _2");
+        java.util.Random rnd = new java.util.Random(42);
+        for (int i = 0; i < 20; i++) {
+            List<SfMachineRecipe> shuffled = new ArrayList<>(machines);
+            Collections.shuffle(shuffled, rnd);
+            List<Recipe> again = run(cfg(""), List.of(), shuffled, new Collector());
+            assertEquals(first, again, "same recipes, same ids, same order after shuffle " + i);
+        }
+        Recipe glass = first.stream().filter(r -> r.result().item().equals("minecraft:glass")).findFirst().orElseThrow();
+        assertTrue(glass.id().startsWith("slimefuntojei:sfm/electric_furnace/"), glass.id());
+        assertEquals("Processed in the ELECTRIC_FURNACE / ELECTRIC_FURNACE_2 / ELECTRIC_FURNACE_3", glass.note().plain(),
+                "merged machines in a stable order");
+        // the hash is the content's, not the run's: the same pair alone gets the same id
+        List<Recipe> alone = run(cfg(""), List.of(), List.of(machines.get(1)), new Collector());
+        assertEquals(first.stream().filter(r -> r.result().item().equals("minecraft:birch_planks")).findFirst().orElseThrow().id(),
+                alone.get(0).id());
     }
 
     @Test

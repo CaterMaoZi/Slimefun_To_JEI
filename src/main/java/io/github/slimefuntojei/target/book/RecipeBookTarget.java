@@ -2,6 +2,7 @@
 // Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.book;
 
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.config.Settings;
 import io.github.slimefuntojei.model.LockView;
 import io.github.slimefuntojei.model.Origin;
@@ -13,6 +14,7 @@ import io.github.slimefuntojei.platform.Nms;
 import io.github.slimefuntojei.platform.Packets;
 import io.github.slimefuntojei.sync.Generation;
 import io.github.slimefuntojei.target.ClientTarget;
+import io.github.slimefuntojei.target.Notes;
 import io.github.slimefuntojei.target.Refresh;
 import org.bukkit.entity.Player;
 
@@ -49,6 +51,9 @@ public final class RecipeBookTarget implements ClientTarget {
         Object[] prints = new Object[0];
         int sentSize;
         volatile Object[] ghosts = new Object[0];
+        /** Entries the client holds (after the last successful send; -1 = unknown after a failed send). */
+        volatile int held;
+        volatile int heldLocked;
     }
 
     private final Settings.RecipeBook cfg;
@@ -59,7 +64,7 @@ public final class RecipeBookTarget implements ClientTarget {
     private volatile BookModel.Prepared active = BookModel.Prepared.EMPTY;
     private volatile int generation = -1;
     private BookModel.Prepared pending;
-    private volatile String status = "not built yet";
+    private volatile Msg status = Notes.NOT_BUILT;
 
     public RecipeBookTarget(Settings.RecipeBook cfg, Logger log) {
         this.cfg = cfg;
@@ -72,7 +77,7 @@ public final class RecipeBookTarget implements ClientTarget {
                 n = new BookNms();
                 s = new BookStacks();
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
-                why = "needs a 1.21.2+ server (" + Nms.describe(ex) + ")";
+                why = Nms.describe(ex);
             }
         }
         nms = n;
@@ -91,19 +96,33 @@ public final class RecipeBookTarget implements ClientTarget {
     }
 
     @Override
-    public String status() {
-        if (!cfg.enabled()) return "off: targets.recipe-book.enabled is false";
-        if (nms == null) return "off: " + unavailable;
+    public Msg status() {
+        if (!cfg.enabled()) return Notes.configOff("targets.recipe-book.enabled");
+        if (nms == null) return Notes.needsServer(unavailable);
         return status;
     }
 
     @Override
-    public String skipReason(ClientInfo c) {
-        if (!enabled()) return "target off";
-        if (!c.syncAllowed) return "no permission slimefuntojei.sync";
-        if (c.bedrock() && cfg.skipBedrock()) return "Bedrock player";
-        if ((c.loader() == Loader.VANILLA || c.loader() == Loader.UNKNOWN) && !cfg.vanillaClients()) return "vanilla client";
+    public Msg skipReason(ClientInfo c) {
+        if (!enabled()) return Notes.TARGET_OFF;
+        if (!c.syncAllowed) return Notes.NO_PERMISSION;
+        if (c.bedrock() && cfg.skipBedrock()) return Notes.BEDROCK;
+        if ((c.loader() == Loader.VANILLA || c.loader() == Loader.UNKNOWN) && !cfg.vanillaClients()) return Msg.of("reason.vanilla-client");
         return null;
+    }
+
+    /** The entries this client holds (and how many of them are locked); the build total is in {@link #status}. */
+    @Override
+    public Msg playerStatus(ClientInfo c) {
+        State st = c.stateOrNull(STATE);
+        return playerText(st == null || generation < 0 ? 0 : st.held, st == null ? 0 : st.heldLocked);
+    }
+
+    /** The player line for {@code held} entries on the client ({@code -1}: unknown after a failed send). */
+    static Msg playerText(int held, int locked) {
+        if (held < 0) return Msg.of("detail.book-player-unknown");
+        if (held == 0) return Msg.of("detail.book-player-none");
+        return Msg.of("detail.book-player", "count", held, "locked", locked);
     }
 
     /** Recipes that get a book entry: everything that is not a real server recipe and fits a crafting grid. */
@@ -135,12 +154,15 @@ public final class RecipeBookTarget implements ClientTarget {
             }
             pending = null;
         }
-        if (enabled()) status = "on: " + active.size() + " entries";
+        if (enabled()) status = Msg.of("detail.book-entries", "count", active.size());
     }
 
     @Override
     public void onBookReset(ClientInfo c) {
-        c.state(STATE, State::new).resets.incrementAndGet();
+        State st = c.state(STATE, State::new);
+        st.resets.incrementAndGet();
+        st.held = 0;                                    // the client dropped every entry; the next refresh adds them
+        st.heldLocked = 0;
     }
 
     @Override
@@ -176,12 +198,16 @@ public final class RecipeBookTarget implements ClientTarget {
                 ghosts[i] = now[i] ? pr.lockedDisplay()[i] : pr.openDisplay()[i];
             }
             Plan plan = plan(full, st.generation == gen, st.sentSize, st.prints, st.locked, pr.prints(), now);
+            int nLocked = 0;
+            for (boolean b : now) if (b) nLocked++;
             if (plan.empty()) {
                 st.ghosts = ghosts;                      // same entries; the ghosts belong to the new build
                 st.generation = gen;
                 st.prints = pr.prints();
                 st.locked = now;
                 st.handledResets = resets;
+                st.held = n;
+                st.heldLocked = nLocked;
                 return Refresh.UNCHANGED;
             }
             List<Integer> remove = new ArrayList<>(plan.remove().size());
@@ -198,6 +224,7 @@ public final class RecipeBookTarget implements ClientTarget {
                 st.generation = -1;                      // unknown client state: everything again next time
                 st.prints = new Object[0];
                 st.sentSize = Math.max(st.sentSize, n);
+                st.held = -1;
                 return Refresh.FAILED;
             }
             st.handledResets = resets;
@@ -205,6 +232,8 @@ public final class RecipeBookTarget implements ClientTarget {
             st.locked = now;
             st.prints = pr.prints();
             st.sentSize = n;
+            st.held = n;
+            st.heldLocked = nLocked;
             return Refresh.SENT;
         }
     }
@@ -259,6 +288,8 @@ public final class RecipeBookTarget implements ClientTarget {
             st.prints = new Object[0];
             st.locked = new boolean[0];
             st.ghosts = new Object[0];
+            st.held = 0;
+            st.heldLocked = 0;
             if (n == 0) return;
             List<Integer> ids = new ArrayList<>(n);
             for (int i = 0; i < n; i++) ids.add(BookNms.BASE_ID + i);

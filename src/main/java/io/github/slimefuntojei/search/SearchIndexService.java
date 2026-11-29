@@ -2,6 +2,7 @@
 // Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.search;
 
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.ids.NativeIds;
 import io.github.slimefuntojei.ids.Verified;
 import io.github.slimefuntojei.model.RecipeSet;
@@ -23,13 +24,14 @@ import java.util.logging.Logger;
 public final class SearchIndexService {
 
     /**
-     * Live markers (enchantment key → server network id), whether the pack changed, its size, a log line and (when
-     * markers are live) every key of the server's enchantment registry in network-id order (for payload dumps: the
-     * offline decoder rebuilds the client's registry from it).
+     * Live markers (enchantment key → server network id), whether the pack changed, its size, a log line (English),
+     * the same for {@code /slimefuntojei status} ({@code status}) and (when markers are live) every key of the server's
+     * enchantment registry in network-id order (for payload dumps: the offline decoder rebuilds the client's registry
+     * from it).
      */
     public record Result(Map<String, Integer> liveMarkers, boolean packChanged, int entries, String summary,
-                         List<String> enchantmentOrder) {
-        public static final Result OFF = new Result(Map.of(), false, 0, "search index: off", List.of());
+                         Msg status, List<String> enchantmentOrder) {
+        public static final Result OFF = new Result(Map.of(), false, 0, "search index: off", Msg.of("detail.search-off"), List.of());
     }
 
     /** Texts for the pack (from the language file). */
@@ -53,13 +55,16 @@ public final class SearchIndexService {
     public Result update(RecipeSet set, Texts texts) {
         List<SearchIndexPack.Entry> entries = SearchIndexPack.entries(set.recipes());
         String written = "unchanged";
+        Msg packState = Msg.of("detail.search-pack-unchanged");
         boolean changed = false;
         try {
             int format = NativeIds.dataPackFormat();
             if (!allowUnverified && !verified.datapackFormats().contains(format)) {
                 written = "not written: data pack format " + format + " is not verified";
+                packState = Msg.of("detail.search-pack-format", "format", format);
             } else if (!allowUnverified && verified.searchMarkers().isEmpty()) {
                 written = "not written: no client version has verified search markers in this build";
+                packState = Msg.of("detail.search-pack-no-client");
             } else {
                 Path dir = NativeIds.datapackDir().resolve(SearchIndexPack.PACK_DIR);
                 SearchIndexPack.Pack pack = SearchIndexPack.files(entries, format, texts.description(), texts.readme());
@@ -68,6 +73,8 @@ public final class SearchIndexService {
                     changed = true;
                     written = w.written() + " files written, " + w.deleted() + " removed (" + pack.entries()
                             + " markers; loaded at the next server start)";
+                    packState = Msg.of("detail.search-pack-written", "files", w.written(), "removed", w.deleted(),
+                            "markers", pack.entries());
                     log.info("Search index pack " + dir + ": " + written);
                 }
                 if (!pack.skipped().isEmpty()) {
@@ -77,11 +84,13 @@ public final class SearchIndexService {
             }
         } catch (Throwable t) {
             written = "not written: " + t;
+            packState = Msg.of("detail.search-pack-error", "error", Msg.raw(t.toString()));
             log.log(Level.WARNING, "Could not write the search index pack", t);
         }
         Map<String, Integer> live = new HashMap<>();
         List<String> order = List.of();
         String summary;
+        Msg status;
         try {
             Map<String, Integer> registry = NativeIds.enchantmentIds();
             String[] byId = new String[registry.size()];
@@ -100,6 +109,8 @@ public final class SearchIndexService {
             long stale = registry.keySet().stream().filter(MarkerKeys::isMarker).count() - live.size();
             summary = "search index: " + entries.size() + " items, " + live.size() + " markers loaded"
                     + (stale > 0 ? " (+" + stale + " unused)" : "") + ", pack " + written;
+            status = Msg.join(Msg.of("detail.search-markers", "items", entries.size(), "markers", live.size()),
+                    stale > 0 ? Msg.of("detail.search-stale", "count", stale) : null, packState);
             if (!live.isEmpty() && talismanGuard != null && !guarded) {
                 int off = talismanGuard.applyAsInt(MarkerKeys::isMarker);
                 guarded = true;
@@ -107,10 +118,11 @@ public final class SearchIndexService {
             }
         } catch (Throwable t) {
             summary = "search index: markers unavailable (" + t + ")";
+            status = Msg.of("detail.search-unavailable", "error", Msg.raw(t.toString()));
             log.log(Level.FINE, "Could not read the enchantment registry; search markers are not used", t);
             live.clear();
             order = List.of();
         }
-        return new Result(Map.copyOf(live), changed, entries.size(), summary, live.isEmpty() ? List.of() : order);
+        return new Result(Map.copyOf(live), changed, entries.size(), summary, status, live.isEmpty() ? List.of() : order);
     }
 }

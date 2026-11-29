@@ -39,6 +39,11 @@ import java.util.Set;
  *   every machine, locked while all of them are ({@code merge-machine-recipes}). Pairs of
  *   {@code display-only-input-machines} become <i>Not craftable</i>.</li>
  * </ol>
+ * Machine-work ids come from the content, not from the position in Slimefun's lists (Slimefun builds some of those
+ * lists in a different order on every start): {@code slimefuntojei:sfm/<machine>/<hash>}, where the hash covers the
+ * sorted machine ids, the layout and the items, amounts and Slimefun ids of the inputs and outputs (and
+ * {@code _2}, {@code _3} … for equal hashes, numbered in a stable order of the full displays). Machine work is listed
+ * sorted by id, so the same recipes give the same ids and the same payload on every start.
  * An item without a machine whose result a machine recipe shows gets no <i>Not craftable</i> entry: the machine recipe
  * already tells how it is made.
  */
@@ -79,39 +84,48 @@ public final class SlimefunRecipeSource {
         List<Recipe> machineOut = new ArrayList<>();
         Set<String> producedByMachines = new HashSet<>();
         if (machines != null) {
-            Map<String, Integer> counters = new HashMap<>();
             Map<List<Object>, List<Work>> groups = new LinkedHashMap<>();
-            List<Object> order = new ArrayList<>();          // Work groups and finished recipes in collection order
+            List<Pending> pending = new ArrayList<>();         // Work groups and Not craftable entries, before ids
             for (SfMachineRecipe m : machines) {
                 try {
                     if (excluded(m.machineId(), m.addon())) continue;
-                    Object r = machineRecipe(m, madeBy, counters, used, stats);
+                    Object r = machineRecipe(m, madeBy, stats);
                     if (r instanceof Work w) {
                         List<Object> key = cfg.mergeMachineRecipes() ? w.key() : List.of(w);
                         List<Work> g = groups.get(key);
                         if (g == null) {
                             g = new ArrayList<>();
                             groups.put(key, g);
-                            order.add(g);
                         }
                         if (g.stream().noneMatch(x -> java.util.Objects.equals(x.machineId(), w.machineId()))) g.add(w);
-                    } else if (r instanceof Recipe rec) {
-                        order.add(rec);
+                    } else if (r instanceof Unsupported u) {
+                        pending.add(new Pending(base(List.of(u.machineId()), "unsupported|" + u.content()), u.detail(), u));
                     }
                 } catch (RuntimeException ex) {
                     stats.problem("sf machine " + m.machineId() + ": " + ex);
                 }
             }
-            for (Object o : order) {
-                if (o instanceof Recipe rec) {
-                    machineOut.add(rec);
+            for (List<Work> g : groups.values()) {
+                g.sort(java.util.Comparator.comparing(w -> String.valueOf(w.machineId())));
+                List<String> ids = new ArrayList<>(g.size());
+                for (Work w : g) ids.add(String.valueOf(w.machineId()));
+                pending.add(new Pending(base(ids, g.get(0).content()), g.get(0).detail(), g));
+            }
+            // equal bases (same items, other names or lore) are numbered in the order of their full displays
+            pending.sort(java.util.Comparator.comparing(Pending::base).thenComparing(Pending::detail));
+            for (Pending n : pending) {
+                String id = RecipeIds.unique(n.base(), used);
+                if (n.source() instanceof Unsupported u) {
+                    stats.count("unsupported");
+                    machineOut.add(ph.unsupportedRecipe(id, u.result(), texts.obtainedBy(u.machineName()), Origin.UNSUPPORTED));
                     continue;
                 }
-                @SuppressWarnings("unchecked") List<Work> g = (List<Work>) o;
-                Recipe r = merged(g, counters, used, stats);
+                @SuppressWarnings("unchecked") List<Work> g = (List<Work>) n.source();
+                Recipe r = merged(g, id, stats);
                 machineOut.add(r);
                 if (r.result() != null && r.result().mark() != null) producedByMachines.add(r.result().mark().key());
             }
+            machineOut.sort(java.util.Comparator.comparing(Recipe::id));
         }
         if (items != null) {
             for (SfItemView v : items) {
@@ -189,18 +203,53 @@ public final class SlimefunRecipeSource {
         return new Shapeless(id, "", Recipe.MISC, in, v.result(), note, lockKey(v.id()), false, Origin.SLIMEFUN);
     }
 
-    /** A {@link Work} pair, a <i>Not craftable</i> recipe ({@code display-only-input-machines}) or null. */
-    Object machineRecipe(SfMachineRecipe m, Set<String> madeBy, Map<String, Integer> counters, Set<String> used,
-                         Collector stats) {
+    /** Machine work before its id is known: the id base, the full displays (tie-break) and the work itself. */
+    private record Pending(String base, String detail, Object source) {
+    }
+
+    /** {@code slimefuntojei:sfm/<first machine>/<hash of the machines and the content>} (machine ids sorted). */
+    static String base(List<String> machineIds, String content) {
+        List<String> sorted = new ArrayList<>(machineIds);
+        java.util.Collections.sort(sorted);
+        return "slimefuntojei:sfm/" + sorted.get(0) + "/" + RecipeIds.contentHash(String.join(",", sorted) + "|" + content);
+    }
+
+    /**
+     * What identifies a machine recipe whatever order Slimefun lists it in: the layout and, per input cell and per
+     * output, the item, amount and Slimefun id ({@code -} for an empty cell).
+     */
+    static String content(SfMachineRecipe m, boolean shaped) {
+        StringBuilder b = new StringBuilder();
+        b.append(m.listsPairs() ? 'P' : 'C').append(shaped ? 'S' : 'L').append('|');
+        for (Display d : m.inputs()) b.append(cell(d)).append(';');
+        b.append("->");
+        for (Display d : m.outputs()) if (d != null) b.append(cell(d)).append(';');
+        return b.toString();
+    }
+
+    private static String cell(Display d) {
+        if (d == null || d.item() == null || d.item().equals("minecraft:air")) return "-";
+        return d.item() + "*" + d.count() + (d.mark() != null && d.mark().key() != null ? "@" + d.mark().key() : "");
+    }
+
+    /** The full displays of a machine recipe (names, lore ...): orders recipes whose {@link #content} is equal. */
+    static String detail(SfMachineRecipe m) {
+        return m.inputs() + "->" + m.outputs();
+    }
+
+    /** A <i>Not craftable</i> pair of a {@code display-only-input-machines} machine, before its id is known. */
+    record Unsupported(String machineId, String machineName, Display result, String content, String detail) {
+    }
+
+    /** A {@link Work} pair, an {@link Unsupported} pair ({@code display-only-input-machines}) or null. */
+    Object machineRecipe(SfMachineRecipe m, Set<String> madeBy, Collector stats) {
         List<Display> outputs = new ArrayList<>();
         for (Display d : m.outputs()) if (d != null) outputs.add(d);
         if (outputs.isEmpty()) return null;
         Display result = outputs.get(0);
         if (cfg.displayOnlyInputMachines().contains(m.machineId())) {
             if (!cfg.unsupportedEntries()) return null;
-            stats.count("unsupported");
-            String id = RecipeIds.unique("slimefuntojei:sfm/" + m.machineId() + "/" + next(counters, m.machineId()), used);
-            return ph.unsupportedRecipe(id, result, texts.obtainedBy(m.machineName()), Origin.UNSUPPORTED);
+            return new Unsupported(m.machineId(), m.machineName(), result, content(m, false), detail(m));
         }
         if (outputs.size() == 1 && result.mark() != null && madeBy.contains(m.machineId() + "|" + result.mark().key())) {
             return null;                                  // already shown as that item's own recipe
@@ -232,7 +281,7 @@ public final class SlimefunRecipeSource {
             in = cells;
         }
         return new Work(m.machineId(), m.machineName(), m.listsPairs(), shaped,
-                java.util.Collections.unmodifiableList(new ArrayList<>(in)), result);
+                java.util.Collections.unmodifiableList(new ArrayList<>(in)), result, content(m, shaped), detail(m));
     }
 
     /**
@@ -261,8 +310,12 @@ public final class SlimefunRecipeSource {
         return new Text(segs);
     }
 
-    /** One machine's input → output pair before identical pairs of several machines are merged. */
-    record Work(String machineId, String machineName, boolean listsPairs, boolean shaped, List<Ingr> in, Display result) {
+    /**
+     * One machine's input → output pair before identical pairs of several machines are merged. {@code content} /
+     * {@code detail}: see {@link #content} and {@link #detail} (equal for equal work of any machine).
+     */
+    record Work(String machineId, String machineName, boolean listsPairs, boolean shaped, List<Ingr> in, Display result,
+                String content, String detail) {
         /** Equal for identical work (same layout, ingredients and result), whichever machine does it. */
         List<Object> key() {
             return java.util.Arrays.asList(listsPairs, shaped, in, result);
@@ -270,12 +323,11 @@ public final class SlimefunRecipeSource {
     }
 
     /**
-     * The recipe of identical work of one or more machines: the machine line names all of them, the id is the first
-     * machine's, and it is locked only while every one of those machines is locked.
+     * The recipe {@code id} of identical work of one or more machines ({@code g}, sorted by machine id): the machine
+     * line names all of them, and it is locked only while every one of those machines is locked.
      */
-    Recipe merged(List<Work> g, Map<String, Integer> counters, Set<String> used, Collector stats) {
+    Recipe merged(List<Work> g, String id, Collector stats) {
         Work w = g.get(0);
-        String id = RecipeIds.unique("slimefuntojei:sfm/" + w.machineId() + "/" + next(counters, w.machineId()), used);
         stats.count("machine");
         if (g.size() > 1) stats.count("machine_merged", g.size() - 1);
         List<String> names = new ArrayList<>();
@@ -290,12 +342,6 @@ public final class SlimefunRecipeSource {
         String lock = !cfg.lockUnresearched() ? null : g.size() == 1 ? lockKey(w.machineId()) : LockKeys.anyOf(keys);
         if (w.shaped()) return new Shaped(id, "", Recipe.MISC, 3, 3, w.in(), w.result(), note, lock, Origin.MACHINE);
         return new Shapeless(id, "", Recipe.MISC, w.in(), w.result(), note, lock, true, Origin.MACHINE);
-    }
-
-    private static int next(Map<String, Integer> counters, String machine) {
-        int n = counters.getOrDefault(machine, 0);
-        counters.put(machine, n + 1);
-        return n;
     }
 
     /** One cell: the exact item, named when it carries a look; amounts above one get the amount line. */

@@ -114,10 +114,11 @@ public final class TransferService implements PluginMessageListener, Listener {
         lastDenied.clear();
     }
 
-    public String summary() {
-        if (!cfg.enabled()) return "off: transfer.enabled is false";
-        return running ? "on (JEI channel families T1, T2, T3, T3-Forge; " + transfers + " transfers, " + refused + " refused)"
-                : "off";
+    /** Detail of the transfer line of {@code /slimefuntojei status}. */
+    public io.github.slimefuntojei.config.Msg summary() {
+        if (!cfg.enabled()) return io.github.slimefuntojei.target.Notes.configOff("transfer.enabled");
+        return running ? io.github.slimefuntojei.config.Msg.of("detail.transfer-on", "transfers", transfers, "refused", refused)
+                : io.github.slimefuntojei.config.Msg.of("detail.transfer-not-running");
     }
 
     @EventHandler

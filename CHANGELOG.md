@@ -19,13 +19,17 @@ clients, but not yet tested with real modded game clients.
   26.3 clients): item recipes (3×3 grids for the grid machines, shapeless for other machines) and machine work (input →
   output pairs of electric machines, multiblocks and other machines that list recipes in the Slimefun Guide). Identical
   work of several machines is listed once and names every machine (`merge-machine-recipes`). Extra outputs are listed
-  on an "Also produces" line, vanilla items by their translated name in each client's language.
+  on an "Also produces" line, vanilla items by their translated name in each client's language. Machine-work recipe
+  ids come from the recipe's content (`slimefuntojei:sfm/<machine>/<hash>`), so they and the payload stay the same
+  across server restarts even though Slimefun builds some machine lists in a different order each time.
 - NeoForge: a configuration-phase `minecraft:register` with this server's JEI channels, so new JEI builds wait for the
   recipes; a chat hint once per login (not repeated by `/slimefuntojei reload` or rebuilds) that JEI's "server does not
   provide recipes" line can be ignored; live refresh through
   the payload plus a tags packet (1.21.4 and 1.21.5: at login).
 - All server recipes (vanilla data-pack recipes, including shulker box and bundle dyeing and map cloning, and plugin
-  recipes) in the same payloads; each source can be switched off.
+  recipes) in the same payloads; each source can be switched off. Transmute recipes with a material count are sent
+  like the vanilla recipe book shows them: map cloning as one recipe per number of maps (1 to 8 maps give 2 to 9
+  filled maps).
 - Per-player *Locked* (未解锁) grids of black wool for unresearched recipes, refreshed a few seconds after a research
   is unlocked; *Not craftable* (不支持合成) grids of barriers for items no machine makes and for recipes larger than
   3×3; the machine name as the first line under the result's name.
@@ -48,8 +52,11 @@ clients, but not yet tested with real modded game clients.
   through reflection only; Slimefun 5.3 server-side item names are rendered. Forks that rename the plugin are found by
   their main class.
 - `/slimefuntojei` with `status`, `player`, `reload`, `rebuild`, `refresh` and `dump`; English and Simplified Chinese
-  language files. `player` shows the player's own protocol, detail level, bytes sent and machine-work count; dumps
-  record machine work in recipes (`machineWork` kept/total, marker copies and version-missing recipes separately).
+  language files, also for the status and player details (the build log lines under "Last build" are the console's
+  and stay English). `player` shows what that player holds: for JEI its protocol, detail level, bytes sent and
+  machine-work count (and when its client registered no JEI channel), for REI whether the display sync went to it and
+  how many vanilla and search copies it holds, for the recipe book how many entries it holds; dumps record machine
+  work in recipes (`machineWork` kept/total, marker copies, marker copies cut and version-missing recipes separately).
 - Offline harnesses (`tools/harness/`, `harness/neoforge/`, `harness/rei/`, `harness/forge/`) that decode payloads with
   the real client code (also live `/slimefuntojei dump` files with an active search index, `--pack`), check Via mapping
   steps and load the search-index pack with the server's own loader.
@@ -66,9 +73,11 @@ clients, but not yet tested with real modded game clients.
 - On clients older than 1.21.2 (ViaBackwards), clicking a display-only recipe-book entry does nothing: ViaBackwards
   drops ghost-recipe packets for those clients.
 - Special recipes without fixed ingredients (`crafting_special_*`, `crafting_dye`) and smithing trims are not sent.
-- Very large recipe sets: when even the smallest detail level does not fit `payload.max-bytes`, part of the machine
-  work is left out of the JEI payload (logged as a warning and shown in `/slimefuntojei status`, counted in recipes; a
-  recipe and its search-marker copy are kept or left out together).
+- Very large recipe sets: when even the smallest detail level does not fit `payload.max-bytes`, the search-marker
+  copies of machine work are left out first (logged at INFO), then part of the machine work itself (logged as a
+  warning and shown in `/slimefuntojei status`, counted in recipes). On 26.x the search index adds a marker copy of
+  every recipe whose result has a marker, which roughly doubles the worst case; `search-index.real-results: false`
+  removes those copies.
 - Recipes that use items an older client version does not have (for example 26.x items on 1.21.x) are not sent to that
   version; for machine work this is logged at INFO and is not a size warning.
 - Paper 1.20.6–1.21.1 servers: the plugin loads but stays inactive (planned for 1.1).

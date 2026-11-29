@@ -35,10 +35,12 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Every server recipe through Bukkit ({@code Bukkit.recipeIterator()}, main thread): shaped, shapeless, transmute (as
- * shapeless: shulker box and bundle dyeing, map cloning), the four cooking types, stonecutting and smithing-transform.
+ * shapeless: shulker box and bundle dyeing, map cloning; one recipe per material count like the vanilla recipe book,
+ * see {@link #transmuteRecipes}), the four cooking types, stonecutting and smithing-transform.
  * Skipped: special recipes without data ({@code crafting_special_*}: armour dyeing, firework rockets, banner patterns,
  * map extending, book cloning …; {@code crafting_dye}) and smithing trims (registry-bound patterns). Server recipes
  * keep their keys as ids.
@@ -47,10 +49,17 @@ public final class ServerRecipeSource {
 
     private final Settings.ServerRecipes cfg;
     private final ItemConverter items;
+    private final Function<String, TransmuteCounts> transmuteCounts;
 
     public ServerRecipeSource(Settings.ServerRecipes cfg, ItemConverter items) {
+        this(cfg, items, new TransmuteCounts.FromServer());
+    }
+
+    /** {@code transmuteCounts}: material counts of a transmute recipe by key (null = one material, result as is). */
+    ServerRecipeSource(Settings.ServerRecipes cfg, ItemConverter items, Function<String, TransmuteCounts> transmuteCounts) {
         this.cfg = cfg;
         this.items = items;
+        this.transmuteCounts = transmuteCounts;
     }
 
     /** Adds the converted recipes to {@code out}; counts go to {@code stats}. */
@@ -71,10 +80,11 @@ public final class ServerRecipeSource {
             if (vanilla ? !cfg.vanilla() : !cfg.pluginRecipes()) continue;
             if (cfg.excludeNamespaces().contains(key.getNamespace())) continue;
             try {
-                Recipe m = convert(r, key, used);
-                if (m != null) {
-                    out.add(m);
+                List<Recipe> m = kind(r) == Kind.TRANSMUTE ? transmute(r, key, used) : single(convert(r, key, used));
+                if (!m.isEmpty()) {
+                    out.addAll(m);
                     stats.count(vanilla ? "vanilla" : "plugin");
+                    if (m.size() > 1) stats.count("transmute_counts", m.size() - 1);
                 } else {
                     stats.count("skipped_server");
                 }
@@ -84,10 +94,16 @@ public final class ServerRecipeSource {
         }
     }
 
+    private static List<Recipe> single(Recipe r) {
+        return r == null ? List.of() : List.of(r);
+    }
+
+    /** One recipe of every kind but transmute ({@link #transmute}); null when it is not shown. */
     Recipe convert(org.bukkit.inventory.Recipe r, NamespacedKey key, Set<String> used) {
         switch (kind(r)) {
             case TRANSMUTE -> {
-                return transmute(r, key, used);
+                List<Recipe> t = transmute(r, key, used);
+                return t.isEmpty() ? null : t.get(0);
             }
             case SPECIAL -> {
                 return null;                              // special recipes (dyeing, map extending ...): no data to show
@@ -168,20 +184,51 @@ public final class ServerRecipeSource {
         return r instanceof ComplexRecipe ? Kind.SPECIAL : Kind.OTHER;
     }
 
-    /** Paper 1.21.2+ {@code TransmuteRecipe} (absent from the 1.20.6 API): input + material → result, as shapeless. */
-    private Recipe transmute(org.bukkit.inventory.Recipe r, NamespacedKey key, Set<String> used) {
+    /**
+     * Paper 1.21.2+ {@code TransmuteRecipe} (absent from the 1.20.6 API): input + material → result, as shapeless. The
+     * Bukkit API has no material count, so it is read from the server's own recipe ({@link TransmuteCounts}).
+     */
+    private List<Recipe> transmute(org.bukkit.inventory.Recipe r, NamespacedKey key, Set<String> used) {
         try {
             Ingr a = items.ingredient((RecipeChoice) call(r, "getInput"));
             Ingr b = items.ingredient((RecipeChoice) call(r, "getMaterial"));
             Display res = items.display((ItemStack) call(r, "getResult"));
-            if (a == null || b == null || res == null) return null;
+            if (a == null || b == null || res == null) return List.of();
             String group = (String) call(r, "getGroup");
             Object cat = call(r, "getCategory");
-            return new Shapeless(RecipeIds.unique(key.toString(), used), group, cat instanceof org.bukkit.inventory.recipe.CraftingBookCategory c
-                    ? category(c) : Recipe.MISC, List.of(a, b), res, null, null, false, Origin.SERVER);
+            TransmuteCounts counts = null;
+            try {
+                counts = transmuteCounts == null ? null : transmuteCounts.apply(key.toString());
+            } catch (RuntimeException | LinkageError ignored) {
+                // unknown: one material
+            }
+            return transmuteRecipes(key.toString(), group, cat instanceof org.bukkit.inventory.recipe.CraftingBookCategory c
+                    ? category(c) : Recipe.MISC, a, b, res, counts, used);
         } catch (ReflectiveOperationException | ClassCastException ex) {
-            return null;
+            return List.of();
         }
+    }
+
+    /**
+     * The recipes of one transmute recipe, as the vanilla recipe book shows it ({@code TransmuteRecipe.display()}): one
+     * shapeless recipe per material count from the minimum to the maximum, the input plus that many materials, and the
+     * result count grown by the material count when the recipe adds it ({@code add_material_count_to_result}, map
+     * cloning: a filled map and 1 to 8 maps give 2 to 9 filled maps). The minimum count keeps the recipe key as id, the
+     * others get {@code <key>/materials_<n>} ({@link RecipeIds#transmuteVariant}). {@code counts} null: one material.
+     */
+    static List<Recipe> transmuteRecipes(String key, String group, int category, Ingr input, Ingr material, Display result,
+                                         TransmuteCounts counts, Set<String> used) {
+        TransmuteCounts c = counts == null ? TransmuteCounts.ONE : counts;
+        List<Recipe> out = new ArrayList<>(c.max() - c.min() + 1);
+        for (int n = c.min(); n <= c.max(); n++) {
+            List<Ingr> in = new ArrayList<>(n + 1);
+            in.add(input);
+            for (int i = 0; i < n; i++) in.add(material);
+            Display res = c.addToResult() ? result.withCount(result.count() + n) : result;
+            String id = n == c.min() ? key : RecipeIds.transmuteVariant(key, n);
+            out.add(new Shapeless(RecipeIds.unique(id, used), group, category, in, res, null, null, false, Origin.SERVER));
+        }
+        return out;
     }
 
     private static boolean implementsNamed(Class<?> c, String name) {

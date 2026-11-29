@@ -3,6 +3,7 @@
 package io.github.slimefuntojei.sync;
 
 import io.github.slimefuntojei.config.Lang;
+import io.github.slimefuntojei.config.Msg;
 import io.github.slimefuntojei.config.Settings;
 import io.github.slimefuntojei.ids.IdTable;
 import io.github.slimefuntojei.ids.IdTables;
@@ -101,7 +102,7 @@ public final class SyncService implements TapCallbacks, Listener {
     private NettyInstaller netty;
     private String nettyProblem;
     private SearchIndexService search;
-    private volatile String searchSummary = "search index: not built yet";
+    private volatile Msg searchStatus = io.github.slimefuntojei.target.Notes.NOT_BUILT;
     private volatile Generation current;
     private volatile boolean building, rebuildAgain;
     private volatile boolean externalPending;
@@ -153,7 +154,7 @@ public final class SyncService implements TapCallbacks, Listener {
             search = new SearchIndexService(log, verified, settings.targets().allowUnverifiedProtocols(),
                     settings.searchIndex().guardTalisman() && sf.isPresent() ? sf.get()::disableTalismanEnchantments : null);
         } else {
-            searchSummary = "search index: off (search-index.enabled is false)";
+            searchStatus = io.github.slimefuntojei.target.Notes.configOff("search-index.enabled");
         }
         Bukkit.getPluginManager().registerEvents(this, plugin);
         for (Player p : Bukkit.getOnlinePlayers()) players.put(p.getUniqueId(), new PlayerState());
@@ -279,8 +280,8 @@ public final class SyncService implements TapCallbacks, Listener {
                         lang.plain("search.pack-readme")));
                 markers = r.liveMarkers();
                 enchantments = r.enchantmentOrder();
-                searchSummary = r.summary();
-                log.info(searchSummary);
+                searchStatus = r.status();
+                log.info(r.summary());
                 if (r.packChanged()) notifyAdmins("notify.index-updated", Lang.arg("count", r.entries()));
             }
             LockView login = settings.sources().slimefun().lockUnresearched() && sf.isPresent()
@@ -627,8 +628,8 @@ public final class SyncService implements TapCallbacks, Listener {
         if (settings.debug()) {
             StringBuilder b = new StringBuilder("Client ").append(c).append(':');
             for (ClientTarget t : targets) {
-                String why = t.skipReason(c);
-                b.append(' ').append(t.id()).append('=').append(why == null ? "yes" : "no (" + why + ")");
+                Msg why = t.skipReason(c);
+                b.append(' ').append(t.id()).append('=').append(why == null ? "yes" : "no (" + lang.render(why) + ")");
             }
             log.info(b.toString());
         }
@@ -736,8 +737,9 @@ public final class SyncService implements TapCallbacks, Listener {
         return nettyProblem;
     }
 
-    public String searchSummary() {
-        return searchSummary;
+    /** The search-index line of {@code /slimefuntojei status}. */
+    public Msg searchStatus() {
+        return searchStatus;
     }
 
     public int serverProtocol() {

@@ -7,8 +7,8 @@ package io.github.slimefuntojei.encode;
  * {@code payload.max-bytes} is used). In this order: ingredient lore lines; heads and glint on ingredients, most
  * result lore lines and the hint line of the Locked cell; the Locked grid as one named cell and eight plain black wool
  * ({@code compactLock}); the rest of the result lore (the machine line always stays); heads on results; and only then
- * machine work: at the last level the machine-work recipes are kept only as far as they fit
- * ({@code PayloadFormat.compileWithin}).
+ * machine work: at the last level the search-marker copies of machine work go first, then the machine-work recipes
+ * are kept only as far as they fit ({@code PayloadFormat.compileWithin}).
  */
 public record Detail(int level, int ingredientLore, boolean ingredientProfile, boolean ingredientGlint,
                      int resultLore, boolean resultProfile, boolean lockedHint, boolean compactLock,
