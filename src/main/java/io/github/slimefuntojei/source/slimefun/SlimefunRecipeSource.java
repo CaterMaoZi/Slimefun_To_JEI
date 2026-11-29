@@ -1,0 +1,196 @@
+package io.github.slimefuntojei.source.slimefun;
+
+import io.github.slimefuntojei.config.Settings;
+import io.github.slimefuntojei.model.Display;
+import io.github.slimefuntojei.model.Ingr;
+import io.github.slimefuntojei.model.Named;
+import io.github.slimefuntojei.model.Origin;
+import io.github.slimefuntojei.model.Placeholders;
+import io.github.slimefuntojei.model.Recipe;
+import io.github.slimefuntojei.model.RecipeIds;
+import io.github.slimefuntojei.model.Shaped;
+import io.github.slimefuntojei.model.Shapeless;
+import io.github.slimefuntojei.model.Text;
+import io.github.slimefuntojei.source.Collector;
+import io.github.slimefuntojei.source.RecipeTexts;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Slimefun views → recipes (pure; tested with a fake bridge).
+ * <ol>
+ *   <li>Item recipes: grid types → shaped 3×3; types with a machine → shapeless (≤ 9 ingredients) with the machine
+ *   line; types without a machine (mob drop, GEO, …) → <i>Not craftable</i> entry with "Obtained by: &lt;type&gt;";
+ *   grids with more than 9 filled cells → <i>Not craftable</i> with {@code recipe.grid-too-large}. Lock key
+ *   {@code sf:<item id>}.</li>
+ *   <li>Machine work: input → output pairs as optional shapeless recipes with "Processed in the &lt;machine&gt;"; pairs
+ *   whose output is already an item recipe of that machine are dropped; extra outputs go into a lore line; lock key
+ *   {@code sf:<machine id>}. Pairs of {@code display-only-input-machines} become <i>Not craftable</i>.</li>
+ * </ol>
+ */
+public final class SlimefunRecipeSource {
+
+    public static final String LOCK_PREFIX = "sf:";
+
+    private final Settings.Slimefun cfg;
+    private final RecipeTexts texts;
+    private final Placeholders ph;
+
+    public SlimefunRecipeSource(Settings.Slimefun cfg, RecipeTexts texts, Placeholders ph) {
+        this.cfg = cfg;
+        this.texts = texts;
+        this.ph = ph;
+    }
+
+    public void collect(List<SfItemView> items, List<SfMachineRecipe> machines, List<Recipe> out, Set<String> used,
+                        Collector stats) {
+        Set<String> madeBy = new HashSet<>();
+        if (items != null) {
+            for (SfItemView v : items) {
+                try {
+                    if (excluded(v.id(), v.addon())) continue;
+                    if (v.machineId() != null && v.result() != null && v.result().mark() != null) {
+                        madeBy.add(v.machineId() + "|" + v.result().mark().key());
+                    }
+                    Recipe r = itemRecipe(v, used, stats);
+                    if (r != null) out.add(r);
+                } catch (RuntimeException ex) {
+                    stats.problem("sf " + v.id() + ": " + ex);
+                }
+            }
+        }
+        if (machines != null) {
+            Map<String, Integer> counters = new HashMap<>();
+            for (SfMachineRecipe m : machines) {
+                try {
+                    if (excluded(m.machineId(), m.addon())) continue;
+                    Recipe r = machineRecipe(m, madeBy, counters, used, stats);
+                    if (r != null) out.add(r);
+                } catch (RuntimeException ex) {
+                    stats.problem("sf machine " + m.machineId() + ": " + ex);
+                }
+            }
+        }
+    }
+
+    private boolean excluded(String id, String addon) {
+        return cfg.excluded(id) || (addon != null && cfg.excludeAddons().contains(addon.toLowerCase(java.util.Locale.ROOT)));
+    }
+
+    private String lockKey(String id) {
+        return cfg.lockUnresearched() && id != null ? LOCK_PREFIX + id : null;
+    }
+
+    Recipe itemRecipe(SfItemView v, Set<String> used, Collector stats) {
+        String type = v.typeKey() == null ? "" : v.typeKey();
+        if (type.isEmpty() || type.endsWith(":null") || v.result() == null) return null;
+        boolean grid = cfg.gridRecipeTypes().contains(type);
+        boolean machine = v.machineId() != null;
+        List<Display> cells = v.grid();
+        int filled = 0, lastFilled = -1;
+        for (int i = 0; i < cells.size(); i++) {
+            if (cells.get(i) != null) {
+                filled++;
+                lastFilled = i;
+            }
+        }
+        if (!grid && !machine) {
+            if (!cfg.unsupportedEntries()) return null;
+            String typeName = v.typeName() == null || v.typeName().isBlank() ? texts.defaultTypeName() : v.typeName();
+            stats.count("unsupported");
+            return ph.unsupportedRecipe(RecipeIds.unique("slimefuntojei:sfu/" + v.id(), used), v.result(),
+                    texts.obtainedBy(typeName), Origin.UNSUPPORTED);
+        }
+        if (filled == 0) return null;
+        Text note = machine
+                ? (v.machineListsPairs() ? texts.processedIn(v.machineName()) : texts.craftedIn(v.machineName()))
+                : texts.obtainedBy(v.typeName() == null || v.typeName().isBlank() ? texts.defaultTypeName() : v.typeName());
+        if (lastFilled >= 9 || (!grid && filled > 9)) {
+            if (!cfg.unsupportedEntries()) return null;
+            stats.count("too_large");
+            return ph.unsupportedRecipe(RecipeIds.unique("slimefuntojei:sfu/" + v.id(), used), v.result().withNote(note),
+                    texts.gridTooLarge(), Origin.UNSUPPORTED);
+        }
+        String id = RecipeIds.unique("slimefuntojei:sf/" + v.id(), used);
+        stats.count("slimefun");
+        if (grid) {
+            List<Ingr> in = new ArrayList<>(9);
+            for (int i = 0; i < 9; i++) in.add(ingredient(i < cells.size() ? cells.get(i) : null));
+            return new Shaped(id, "", Recipe.MISC, 3, 3, in, v.result(), note, lockKey(v.id()), Origin.SLIMEFUN);
+        }
+        List<Ingr> in = new ArrayList<>();
+        for (Display d : cells) {
+            Ingr i = ingredient(d);
+            if (i != null) in.add(i);
+        }
+        return new Shapeless(id, "", Recipe.MISC, in, v.result(), note, lockKey(v.id()), false, Origin.SLIMEFUN);
+    }
+
+    Recipe machineRecipe(SfMachineRecipe m, Set<String> madeBy, Map<String, Integer> counters, Set<String> used,
+                         Collector stats) {
+        List<Display> outputs = new ArrayList<>();
+        for (Display d : m.outputs()) if (d != null) outputs.add(d);
+        if (outputs.isEmpty()) return null;
+        Display result = outputs.get(0);
+        if (cfg.displayOnlyInputMachines().contains(m.machineId())) {
+            if (!cfg.unsupportedEntries()) return null;
+            stats.count("unsupported");
+            String id = RecipeIds.unique("slimefuntojei:sfm/" + m.machineId() + "/" + next(counters, m.machineId()), used);
+            return ph.unsupportedRecipe(id, result, texts.obtainedBy(m.machineName()), Origin.UNSUPPORTED);
+        }
+        if (outputs.size() == 1 && result.mark() != null && madeBy.contains(m.machineId() + "|" + result.mark().key())) {
+            return null;                                  // already shown as that item's own recipe
+        }
+        List<Ingr> in = new ArrayList<>();
+        int lastFilled = -1;
+        for (int k = 0; k < m.inputs().size(); k++) {
+            Ingr i = ingredient(m.inputs().get(k));
+            if (i != null) {
+                in.add(i);
+                lastFilled = k;
+            }
+        }
+        if (in.isEmpty()) return null;
+        if (in.size() > 9) {
+            stats.count("machine_too_large");
+            return null;
+        }
+        boolean shaped = !m.listsPairs() && lastFilled < 9 && m.machineId() != null
+                && cfg.gridRecipeTypes().contains("slimefun:" + m.machineId().toLowerCase(java.util.Locale.ROOT));
+        if (outputs.size() > 1) {
+            List<String> names = new ArrayList<>();
+            for (Display d : outputs.subList(1, outputs.size())) {
+                String n = d.name() != null && !d.name().isEmpty() ? d.name().plain() : d.item();
+                names.add(d.count() > 1 ? n + " ×" + d.count() : n);
+            }
+            result = result.withLoreLine(texts.extraOutputs(String.join(", ", names)));
+        }
+        String id = RecipeIds.unique("slimefuntojei:sfm/" + m.machineId() + "/" + next(counters, m.machineId()), used);
+        stats.count("machine");
+        Text note = m.listsPairs() ? texts.processedIn(m.machineName()) : texts.craftedIn(m.machineName());
+        if (shaped) {                                     // a crafting table: keep the grid positions
+            List<Ingr> cells = new ArrayList<>(9);
+            for (int k = 0; k < 9; k++) cells.add(k < m.inputs().size() ? ingredient(m.inputs().get(k)) : null);
+            return new Shaped(id, "", Recipe.MISC, 3, 3, cells, result, note, lockKey(m.machineId()), Origin.MACHINE);
+        }
+        return new Shapeless(id, "", Recipe.MISC, in, result, note, lockKey(m.machineId()), true, Origin.MACHINE);
+    }
+
+    private static int next(Map<String, Integer> counters, String machine) {
+        int n = counters.getOrDefault(machine, 0);
+        counters.put(machine, n + 1);
+        return n;
+    }
+
+    /** One cell: the exact item, named when it carries a look; amounts above one get the amount line. */
+    Ingr ingredient(Display d) {
+        if (d == null || d.item() == null || d.item().equals("minecraft:air")) return null;
+        Display look = d.count() > 1 ? d.withLoreLine(texts.amount(d.count())) : d;
+        return Named.of(look);
+    }
+}

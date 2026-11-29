@@ -1,0 +1,173 @@
+package io.github.slimefuntojei.encode;
+
+import io.github.slimefuntojei.ids.IdTable;
+import io.github.slimefuntojei.model.LockView;
+import io.github.slimefuntojei.model.Placeholders;
+import io.github.slimefuntojei.model.Recipe;
+import io.github.slimefuntojei.model.RecipeSet;
+import io.github.slimefuntojei.model.Shapeless;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Custom-payload formats that carry recipes: channel, the client protocols whose recipe wire layout the encoder
+ * knows, and the framing around the shared recipe bodies.
+ *
+ * <p>Extension point: the NeoForge target adds {@code NEOFORGE_RECIPE_CONTENT("neoforge:recipe_content")} here
+ * (type set header, numeric serializer ids from a fixed per-protocol table, {@link IngredientDialect#PLAIN} or
+ * {@link IngredientDialect#NEOFORGE_COMPONENTS}); the recipe bodies are byte-identical to the Fabric ones.
+ */
+public enum PayloadFormat {
+
+    /**
+     * Fabric API {@code fabric:recipe_sync}: {@code VarInt groups}, per serializer {@code utf serializerId, VarInt n,
+     * n × (utf recipeId + body)}. Unknown serializers make the client skip the whole payload; JEI marks every
+     * {@code minecraft:*} serializer as synced. Ids must be unique (26.3 JEI builds a registry from them).
+     */
+    FABRIC_RECIPE_SYNC("fabric:recipe_sync", 773, 777) {
+        @Override
+        IngredientDialect dialect(boolean namedIngredients) {
+            return IngredientDialect.FABRIC_COMPONENTS;
+        }
+
+        @Override
+        byte[] frame(List<CompiledPayload.Entry> entries, LockView locked) {
+            Map<String, List<CompiledPayload.Entry>> groups = groups(entries);
+            Out out = new Out(1 << 16);
+            out.writeVarInt(groups.size());
+            for (Map.Entry<String, List<CompiledPayload.Entry>> g : groups.entrySet()) {
+                out.writeUtf(g.getKey());
+                out.writeVarInt(g.getValue().size());
+                for (CompiledPayload.Entry e : g.getValue()) {
+                    out.writeUtf(e.id());
+                    out.writeBytes(e.lockable() && locked.locked(e.lockKey()) ? e.locked() : e.open());
+                }
+            }
+            return out.toByteArray();
+        }
+
+        @Override
+        int worstCaseSize(List<CompiledPayload.Entry> entries) {
+            int n = 5;
+            for (Map.Entry<String, List<CompiledPayload.Entry>> g : groups(entries).entrySet()) {
+                n += Out.utf(g.getKey()).length + 5;
+                for (CompiledPayload.Entry e : g.getValue()) {
+                    n += Out.utf(e.id()).length + Math.max(e.open().length, e.locked() == null ? 0 : e.locked().length);
+                }
+            }
+            return n;
+        }
+    };
+
+    /** Serializer order of the payload groups (any order is valid; fixed for reproducible dumps). */
+    public static final List<String> SERIALIZERS = List.of("minecraft:crafting_shaped", "minecraft:crafting_shapeless",
+            "minecraft:smelting", "minecraft:blasting", "minecraft:smoking", "minecraft:campfire_cooking",
+            "minecraft:stonecutting", "minecraft:smithing_transform");
+
+    /** Hard cap: clients and proxies reject custom payloads over 1 MiB (1048576); room for the packet framing. */
+    public static final int MAX_ALLOWED_BYTES = 1_040_000;
+
+    private final String channel;
+    private final int minProtocol, maxProtocol;
+
+    PayloadFormat(String channel, int minProtocol, int maxProtocol) {
+        this.channel = channel;
+        this.minProtocol = minProtocol;
+        this.maxProtocol = maxProtocol;
+    }
+
+    /** Custom payload channel id. */
+    public String channel() {
+        return channel;
+    }
+
+    /** True when the encoder knows the recipe wire layout of this client protocol (not: verified). */
+    public boolean supports(int clientProtocol) {
+        return clientProtocol >= minProtocol && clientProtocol <= maxProtocol;
+    }
+
+    abstract IngredientDialect dialect(boolean namedIngredients);
+
+    abstract byte[] frame(List<CompiledPayload.Entry> entries, LockView locked);
+
+    abstract int worstCaseSize(List<CompiledPayload.Entry> entries);
+
+    static Map<String, List<CompiledPayload.Entry>> groups(List<CompiledPayload.Entry> entries) {
+        Map<String, List<CompiledPayload.Entry>> g = new LinkedHashMap<>();
+        for (String s : SERIALIZERS) g.put(s, new ArrayList<>());
+        for (CompiledPayload.Entry e : entries) g.computeIfAbsent(e.serializer(), k -> new ArrayList<>()).add(e);
+        g.values().removeIf(List::isEmpty);
+        return g;
+    }
+
+    /**
+     * Encodes every recipe of {@code set} for the client of {@code ids}; recipes that cannot be encoded are skipped
+     * and reported. A recipe whose result has a live marker ({@link IdTable#enchantment}) is encoded with the marker
+     * book as its result, plus (with {@link SearchOptions#realResults}) once more with the real result under its own
+     * id; the marker variant then gets the id {@code slimefuntojei:search/<namespace>/<path>}.
+     */
+    public CompiledPayload compile(RecipeSet set, IdTable ids, Detail d, SearchOptions s, Placeholders ph,
+                                   boolean namedIngredients) {
+        if (!supports(ids.protocol())) throw new IllegalArgumentException(name() + " does not support protocol " + ids.protocol());
+        SearchOptions search = s == null ? SearchOptions.DEFAULT : s;
+        RecipeBodyEncoder enc = new RecipeBodyEncoder(ids.wire(), new ComponentDialect(ids), dialect(namedIngredients),
+                ids, d, ph);
+        List<CompiledPayload.Entry> entries = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Recipe r : set.recipes()) seen.add(r.id());
+        Set<String> written = new HashSet<>();
+        int skipped = 0, markedResults = 0;
+        for (Recipe r : set.recipes()) {
+            if (r instanceof Shapeless sl && sl.optional() && !d.optionalRecipes()) continue;
+            try {
+                if (!SERIALIZERS.contains(r.serializer())) throw new IllegalArgumentException("unsupported serializer " + r.serializer());
+                if (!written.add(r.id())) throw new IllegalArgumentException("duplicate id");
+                int mk = enc.marker(r.result());
+                List<CompiledPayload.Entry> made = new ArrayList<>(2);
+                if (mk < 0 || search.realResults()) {
+                    RecipeBodyEncoder.Bodies b = enc.encode(r, -1);
+                    made.add(new CompiledPayload.Entry(r.id(), r.serializer(), b.open(), b.locked(), r.lockKey()));
+                }
+                if (mk >= 0) {
+                    RecipeBodyEncoder.Bodies b = enc.encode(r, mk);
+                    String id = made.isEmpty() ? r.id() : searchId(r.id(), seen);
+                    made.add(new CompiledPayload.Entry(id, r.serializer(), b.open(), b.locked(), r.lockKey()));
+                    markedResults++;
+                }
+                entries.addAll(made);
+            } catch (RuntimeException ex) {
+                skipped++;
+                if (problems.size() < 50) problems.add(r.id() + ": " + ex.getMessage());
+            }
+        }
+        return new CompiledPayload(this, ids.protocol(), entries, skipped, problems, d, markedResults, enc.markedIngredients());
+    }
+
+    /**
+     * {@link #compile} at the first detail level whose worst case fits {@code maxBytes}; throws when none does.
+     */
+    public CompiledPayload compileWithin(RecipeSet set, IdTable ids, SearchOptions s, Placeholders ph,
+                                         boolean namedIngredients, int maxBytes) {
+        int limit = Math.min(maxBytes, MAX_ALLOWED_BYTES);
+        for (int level = 0; level <= Detail.MAX_LEVEL; level++) {
+            CompiledPayload c = compile(set, ids, Detail.of(level), s, ph, namedIngredients);
+            if (c.worstCaseSize() <= limit) return c;
+        }
+        throw new IllegalStateException("payload larger than " + limit + " bytes at every detail level");
+    }
+
+    /** {@code slimefuntojei:search/<ns>/<path>}, unique within {@code seen} (added to it). */
+    static String searchId(String id, Set<String> seen) {
+        int c = id.indexOf(':');
+        String base = "slimefuntojei:search/" + (c < 0 ? "minecraft/" + id : id.substring(0, c) + "/" + id.substring(c + 1));
+        String out = base;
+        for (int n = 2; !seen.add(out); n++) out = base + "_" + n;
+        return out;
+    }
+}

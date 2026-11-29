@@ -1,0 +1,62 @@
+package io.github.slimefuntojei.source;
+
+import io.github.slimefuntojei.config.Settings;
+import io.github.slimefuntojei.model.Placeholders;
+import io.github.slimefuntojei.model.Recipe;
+import io.github.slimefuntojei.model.RecipeSet;
+import io.github.slimefuntojei.source.slimefun.SfItemView;
+import io.github.slimefuntojei.source.slimefun.SfMachineRecipe;
+import io.github.slimefuntojei.source.slimefun.SlimefunBridge;
+import io.github.slimefuntojei.source.slimefun.SlimefunRecipeSource;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.logging.Logger;
+
+/**
+ * Reads every recipe the viewers should show (main / global region thread only): all server recipes through Bukkit,
+ * every enabled, visible Slimefun item recipe and the work of Slimefun machines. Ids are unique within the set.
+ */
+public final class RecipeCollector {
+
+    private final Settings.Sources cfg;
+    private final RecipeTexts texts;
+    private final Placeholders ph;
+    private final Optional<SlimefunBridge> sf;
+    private final Logger log;
+
+    public RecipeCollector(Settings.Sources cfg, RecipeTexts texts, Placeholders ph, Optional<SlimefunBridge> sf, Logger log) {
+        this.cfg = cfg;
+        this.texts = texts;
+        this.ph = ph;
+        this.sf = sf == null ? Optional.empty() : sf;
+        this.log = log;
+    }
+
+    public RecipeSet collect() {
+        List<Recipe> out = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        Collector stats = new Collector();
+        ItemConverter items = new ItemConverter(sf.isPresent() ? sf.get()::idOf : null);
+        try {
+            new ServerRecipeSource(cfg.server(), items).collect(out, used, stats);
+        } catch (Throwable t) {
+            stats.problem("server recipes: " + t);
+        }
+        if (sf.isPresent() && cfg.slimefun().enabled()) {
+            SlimefunBridge b = sf.get();
+            try {
+                List<SfItemView> views = cfg.slimefun().itemRecipes() ? b.items(items::display) : List.of();
+                List<SfMachineRecipe> machines = cfg.slimefun().machineRecipes() ? b.machineRecipes(items::display) : List.of();
+                new SlimefunRecipeSource(cfg.slimefun(), texts, ph).collect(views, machines, out, used, stats);
+            } catch (Throwable t) {
+                stats.problem("slimefun: " + t);
+                if (log != null) log.warning("Reading Slimefun recipes failed: " + t);
+            }
+        }
+        return new RecipeSet(out, stats.stats(), stats.problems());
+    }
+}

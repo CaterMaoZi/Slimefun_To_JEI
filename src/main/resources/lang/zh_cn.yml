@@ -26,6 +26,11 @@ recipe:
 hint:
   neoforge-sync-warning: "<gray>本服务器已向 JEI 提供配方。如果 JEI 在聊天栏提示服务器未提供配方，可以忽略；在 JEI 设置中关闭“Recipe Sync Warning”即可不再显示。"
 
+# ---------------------------------------------------------------- 搜索索引数据包（纯文本）
+search:
+  pack-description: "SlimeFunToJEI 搜索索引（自动生成）"
+  pack-readme: "由 SlimeFunToJEI 插件自动生成，请勿手动修改。每个标记附魔对应一个粘液科技物品，让 JEI / REI 能按名称搜到它；标记附魔无法获得，也无法附在物品上。删除方法：在 plugins/SlimeFunToJEI/config.yml 中把 search-index.enabled 设为 false，删除本文件夹，然后重启服务器。"
+
 notify:
   index-updated: "<yellow>搜索索引数据包已更新（<count> 项），下次重启服务器后生效。"
   index-not-written: "<red>搜索索引数据包未写入：<reason>"
@@ -55,6 +60,8 @@ command:
   refresh-skipped: "<yellow><player> 没有需要刷新的配方数据（<reason>）。"
   dump-written: "<green>已导出 <bytes> 字节到 <file>（sha256 <sha>…）。"
   dump-none: "<red>没有可导出的配方数据：<reason>"
+  dump-usage: "<red>用法：/slimefuntojei dump <目标> <协议号|玩家>"
+  unavailable: "<red>本服务器未开启配方同步：<reason>"
 
 status:
   header: "<gold>SlimeFunToJEI <version> 运行状态"

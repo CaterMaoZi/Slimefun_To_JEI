@@ -1,0 +1,186 @@
+package io.github.slimefuntojei.source;
+
+import io.github.slimefuntojei.config.Settings;
+import io.github.slimefuntojei.model.Display;
+import io.github.slimefuntojei.model.Items;
+import io.github.slimefuntojei.model.Mark;
+import io.github.slimefuntojei.model.Named;
+import io.github.slimefuntojei.model.Origin;
+import io.github.slimefuntojei.model.Placeholders;
+import io.github.slimefuntojei.model.Recipe;
+import io.github.slimefuntojei.model.Shaped;
+import io.github.slimefuntojei.model.Shapeless;
+import io.github.slimefuntojei.model.Text;
+import io.github.slimefuntojei.source.slimefun.RecipeTypeNames;
+import io.github.slimefuntojei.source.slimefun.SfItemView;
+import io.github.slimefuntojei.source.slimefun.SfMachineRecipe;
+import io.github.slimefuntojei.source.slimefun.SlimefunRecipeSource;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SlimefunRecipeSourceTest {
+
+    static final RecipeTexts TEXTS = new RecipeTexts() {
+        public Text craftedIn(String m) {
+            return Text.of("Crafted in the " + m);
+        }
+
+        public Text processedIn(String m) {
+            return Text.of("Processed in the " + m);
+        }
+
+        public Text obtainedBy(String t) {
+            return Text.of("Obtained by: " + t);
+        }
+
+        public Text amount(int c) {
+            return Text.of("Needs x" + c);
+        }
+
+        public Text extraOutputs(String items) {
+            return Text.of("Also produces: " + items);
+        }
+
+        public String defaultTypeName() {
+            return "Slimefun";
+        }
+
+        public Text gridTooLarge() {
+            return Text.of("too large");
+        }
+    };
+    static final Placeholders PH = Placeholders.of(Text.of("Locked"), Text.of("hint"), Text.of("line"), Text.of("Not craftable"));
+
+    static Settings.Slimefun cfg(String yaml) throws Exception {
+        YamlConfiguration y = new YamlConfiguration();
+        y.loadFromString(yaml);
+        return Settings.load(y, null).sources().slimefun();
+    }
+
+    static Display sf(String id, String item, int count) {
+        return new Display(item, count, Text.legacy("&6" + id), false, List.of(), false, null, null, new Mark("sf:" + id, item, 1));
+    }
+
+    static SfItemView item(String id, String type, String machine, boolean pairs, Display... grid) {
+        return new SfItemView(id, "Slimefun", sf(id, "minecraft:paper", 1), type, "Type " + type, machine,
+                machine == null ? null : machine + " name", pairs, Arrays.asList(grid));
+    }
+
+    static List<Recipe> run(Settings.Slimefun c, List<SfItemView> items, List<SfMachineRecipe> machines, Collector stats) {
+        List<Recipe> out = new ArrayList<>();
+        new SlimefunRecipeSource(c, TEXTS, PH).collect(items, machines, out, new HashSet<>(), stats);
+        return out;
+    }
+
+    @Test
+    void gridMachineAndUnsupported() throws Exception {
+        Settings.Slimefun c = cfg("");
+        Display iron = Display.plain("minecraft:iron_ingot", 1);
+        Display[] grid = new Display[9];
+        grid[0] = iron;
+        grid[4] = sf("COPPER_WIRE", "minecraft:string", 3);
+        List<SfItemView> items = List.of(
+                item("MAGNET", "slimefun:enhanced_crafting_table", "ENHANCED_CRAFTING_TABLE", false, grid),
+                item("DUST", "slimefun:ore_crusher", "ORE_CRUSHER", true, iron),
+                item("SALT", "slimefun:geo_miner", null, false),
+                item("NOTHING", "slimefun:null", null, false, iron),
+                item("EMPTY", "slimefun:enhanced_crafting_table", "ENHANCED_CRAFTING_TABLE", false));
+        Collector stats = new Collector();
+        List<Recipe> out = run(c, items, List.of(), stats);
+        assertEquals(3, out.size());
+        Shaped magnet = (Shaped) out.get(0);
+        assertEquals("slimefuntojei:sf/magnet", magnet.id());
+        assertEquals(9, magnet.cells().size());
+        assertEquals(Items.of("minecraft:iron_ingot"), magnet.cells().get(0));
+        Named wire = (Named) magnet.cells().get(4);
+        assertEquals("Needs x3", wire.look().lore().get(wire.look().lore().size() - 1).plain());
+        assertEquals("Crafted in the ENHANCED_CRAFTING_TABLE name", magnet.note().plain());
+        assertEquals("sf:MAGNET", magnet.lockKey());
+        assertEquals(Origin.SLIMEFUN, magnet.origin());
+        Shapeless dust = (Shapeless) out.get(1);
+        assertEquals("Processed in the ORE_CRUSHER name", dust.note().plain());
+        assertEquals(Origin.SLIMEFUN, dust.origin());
+        Shaped salt = (Shaped) out.get(2);
+        assertEquals(Origin.UNSUPPORTED, salt.origin());
+        assertNull(salt.lockKey());
+        assertEquals("slimefuntojei:sfu/salt", salt.id());
+        assertEquals("Obtained by: Type slimefun:geo_miner", ((Named) salt.cells().get(0)).look().lore().get(0).plain());
+        assertEquals(1, stats.stats().get("unsupported"));
+    }
+
+    @Test
+    void largeGridsExclusionsAndLockSwitch() throws Exception {
+        Display[] big = new Display[36];
+        big[20] = Display.plain("minecraft:stone", 1);
+        List<SfItemView> items = List.of(
+                item("BIG", "infinity:workbench", "INFINITY_TABLE", false, big),
+                item("HIDDEN_ONE", "slimefun:enhanced_crafting_table", "T", false, Display.plain("minecraft:stone", 1)),
+                new SfItemView("OTHER", "SomeAddon", sf("OTHER", "minecraft:paper", 1), "slimefun:enhanced_crafting_table", "",
+                        "T", "T", false, List.of(Display.plain("minecraft:stone", 1))));
+        List<Recipe> out = run(cfg("sources:\n  slimefun:\n    exclude-items: ['hidden_*']\n    exclude-addons: [someaddon]\n"
+                + "    lock-unresearched: false\n"), items, List.of(), new Collector());
+        assertEquals(1, out.size());
+        Shaped s = (Shaped) out.get(0);
+        assertEquals(Origin.UNSUPPORTED, s.origin());
+        assertEquals("too large", ((Named) s.cells().get(0)).look().lore().get(0).plain());
+        assertEquals("Crafted in the INFINITY_TABLE name", s.result().lore().get(0).plain(), "machine line on the result");
+        List<Recipe> unlocked = run(cfg("sources:\n  slimefun:\n    lock-unresearched: false\n"),
+                List.of(item("A", "slimefun:enhanced_crafting_table", "T", false, Display.plain("minecraft:stone", 1))), List.of(), new Collector());
+        assertNull(unlocked.get(0).lockKey());
+    }
+
+    @Test
+    void machinePairs() throws Exception {
+        Settings.Slimefun c = cfg("sources:\n  slimefun:\n    display-only-input-machines: [net_winch]\n");
+        List<SfItemView> items = List.of(item("DUST", "slimefun:ore_crusher", "ORE_CRUSHER", true, Display.plain("minecraft:iron_ore", 1)));
+        Display dust = sf("DUST", "minecraft:paper", 1);
+        List<Display> grid = new ArrayList<>(Collections.nCopies(9, null));
+        grid.set(1, Display.plain("minecraft:stick", 1));
+        List<SfMachineRecipe> machines = List.of(
+                new SfMachineRecipe("ORE_CRUSHER", "Ore Crusher", "Slimefun", List.of(Display.plain("minecraft:iron_ore", 1)),
+                        List.of(dust), SfMachineRecipe.Kind.MULTIBLOCK, true),
+                new SfMachineRecipe("ORE_CRUSHER", "Ore Crusher", "Slimefun", List.of(Display.plain("minecraft:gold_ore", 1)),
+                        List.of(Display.plain("minecraft:raw_gold", 2), Display.plain("minecraft:gravel", 1)), SfMachineRecipe.Kind.MULTIBLOCK, true),
+                new SfMachineRecipe("NET_WINCH", "Net Winch", "Addon", List.of(Display.plain("minecraft:string", 1)),
+                        List.of(Display.plain("minecraft:oak_log", 1)), SfMachineRecipe.Kind.CONTAINER, true),
+                new SfMachineRecipe("ENHANCED_CRAFTING_TABLE", "Enhanced Crafting Table", "Slimefun", grid,
+                        List.of(Display.plain("minecraft:torch", 1)), SfMachineRecipe.Kind.MULTIBLOCK, false));
+        Collector stats = new Collector();
+        List<Recipe> out = run(c, items, machines, stats);
+        assertEquals(4, out.size(), "the crusher pair that is DUST's own recipe is not repeated");
+        Shapeless gold = (Shapeless) out.get(1);
+        assertEquals("slimefuntojei:sfm/ore_crusher/0", gold.id(), "dropped pairs use no number");
+        assertTrue(gold.optional());
+        assertEquals(Origin.MACHINE, gold.origin());
+        assertEquals("sf:ORE_CRUSHER", gold.lockKey());
+        assertEquals("Processed in the Ore Crusher", gold.note().plain());
+        assertEquals("Also produces: minecraft:gravel", gold.result().lore().get(0).plain());
+        Shaped winch = (Shaped) out.get(2);
+        assertEquals(Origin.UNSUPPORTED, winch.origin());
+        Shaped table = assertInstanceOf(Shaped.class, out.get(3), "crafting-table multiblock keeps its grid");
+        assertEquals(Items.of("minecraft:stick"), table.cells().get(1));
+        assertEquals("Crafted in the Enhanced Crafting Table", table.note().plain());
+        assertEquals(2, stats.stats().get("machine"));
+    }
+
+    @Test
+    void recipeTypeNamesStripEnglish() throws Exception {
+        assertEquals("增强型工作台", RecipeTypeNames.strip("&e增强型工作台 (Enhanced Crafting Table)"));
+        assertEquals("Enhanced Crafting Table", RecipeTypeNames.strip("Enhanced Crafting Table"));
+        assertEquals("(only)", RecipeTypeNames.strip("(only)"));
+        Set<String> s = Set.of();
+        assertTrue(s.isEmpty());
+    }
+}
