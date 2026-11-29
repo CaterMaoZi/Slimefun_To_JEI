@@ -165,8 +165,8 @@ JEI 只有在认为服务器装了 JEI 时才启用“+”按钮。SlimeFunToJEI
    这一点来自阅读 ViaBackwards 的代码，测试服上也观察到了。在重建的配方表里，可放多种物品的格子只显示第一种；每发一批新条目，
    这些客户端上的 JEI 或 REI 都会重新加载一次。
 
-比服务器旧的客户端版本没有最新的物品。用到这些物品的配方（例如 1.21.x 客户端上 26.x 新增的物品）不会发给该版本的 JEI；
-机器加工配方会在控制台以 INFO 级别注明（“... machine-work recipes use items or data this client version does not have ...”）。
+比服务器旧的客户端版本里没有服务器版本新增的物品（例如 1.21.x 客户端里没有 26.x 新增的物品），用到这些物品的配方不会发给该版本的 JEI；
+其中的机器加工配方会在控制台以 INFO 级别注明（“... machine-work recipes use items or data this client version does not have ...”）。
 这与数据包大小无关，调大 `payload.max-bytes` 也不会改变。
 
 JEI 的“+”按钮：

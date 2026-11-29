@@ -197,8 +197,8 @@ What a player gets, by client version and recipe viewer, when the server runs 26
    code and was seen on the test servers. In that list a slot that accepts several items shows only the first one,
    and every batch of new entries makes JEI or REI reload on that client.
 
-A client version older than the server does not have the newest items. Recipes that use such items (for example items
-added in 26.x, on a 1.21.x client) are left out of that version's JEI payload; for machine work the console says so at
+A client version older than the server lacks the items added after it (a 1.21.x client has no 26.x items). Recipes
+that use such items are left out of that version's JEI payload; for machine work the console says so at
 INFO ("... machine-work recipes use items or data this client version does not have ..."). That is not a size problem,
 and a larger `payload.max-bytes` does not change it.
 
