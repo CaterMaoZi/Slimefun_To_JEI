@@ -20,9 +20,10 @@ clients, but not yet tested with real modded game clients.
   output pairs of electric machines, multiblocks and other machines that list recipes in the Slimefun Guide). Identical
   work of several machines is listed once and names every machine (`merge-machine-recipes`). Extra outputs are listed
   on an "Also produces" line, vanilla items by their translated name in each client's language. Machine-work recipe
-  ids come from the recipe's content (`slimefuntojei:sfm/<machine>/<hash>`), so they and the payload stay the same
-  across server restarts even though Slimefun builds some machine lists in a different order each time. Fuel lists
-  (Industrial Miner) are not shown as machine work.
+  ids come from the recipe's content (`slimefuntojei:sfm/<machine>/<hash>`), so ids and recipe order stay the same
+  across server restarts even though Slimefun builds some machine lists in a different order each time (the payload
+  bytes too, unless Slimefun itself renders an item differently: Slimefun 5 lists the enchantment lines of enchanted
+  gear in a different order on each start). Fuel lists (Industrial Miner) are not shown as machine work.
 - NeoForge: a configuration-phase `minecraft:register` with this server's JEI channels, so new JEI builds wait for the
   recipes; a chat hint once per login (not repeated by `/slimefuntojei reload` or rebuilds) that JEI's "server does not
   provide recipes" line can be ignored; live refresh through

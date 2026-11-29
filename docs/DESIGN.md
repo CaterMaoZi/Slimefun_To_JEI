@@ -310,8 +310,12 @@ Recipes emitted (generalised from the predecessor):
    the hash being the first 8 hex digits of SHA-256 over the sorted machine ids, the layout and, per input cell and
    output, item id, amount and Slimefun id (names and lore are left out: they can change with the language or, like
    Blade of Vampires' enchantment lore, between starts). Equal hashes (same items, other names) get `_2`, `_3`, … in
-   the order of their full displays. Machine work is emitted sorted by id, so an unchanged server builds byte-identical
-   payloads and recipe-book entries, and a rebuild that changes nothing re-sends nothing.
+   the order of their full displays. Machine work is emitted sorted by id, so an unchanged server builds the same ids
+   in the same order and byte-identical payloads and recipe-book entries, and a rebuild that changes nothing re-sends
+   nothing. The one exception is outside the plugin: Slimefun 5 renders the enchantment lore lines of enchanted gear
+   (Damascus Steel, Bee and Cactus armour, …) in a different order on each start, so those items' recipe bodies differ
+   between starts (ids and order do not). Checked live on Slimefun 2026.1 (all payloads byte-identical over three
+   starts) and 5.3.3.7 (same 3362 ids in the same order over two starts; 50 bodies differ only in that lore order).
 
 Machine line: "crafted in" for machines without own pairs (crafting tables), "processed in" for machines that list
 pairs. Machine and recipe-type names: plain text (colour codes stripped); recipe-type names from Slimefun's
