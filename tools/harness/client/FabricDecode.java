@@ -290,8 +290,8 @@ public final class FabricDecode {
         DecodedRecipe hex = open.byId.get("slimefuntojei:sf/rainbow");
         check(hex != null && "彩虹 Rainbow ✨".equals(hex.resultName) && hex.resultStyle.contains("#FF00AA"), "hex colour structured name: " + hex);
         DecodedRecipe tr = open.byId.get("slimefuntojei:sfm/press/0");
-        check(tr != null && tr.resultLore.get(0).equals("Processed in the Compressor") && tr.resultLore.get(1).startsWith("Also produces"),
-                "machine pair: " + tr);
+        check(tr != null && tr.resultLore.get(0).equals("Processed in the Compressor") && tr.resultLore.get(1).equals("Also produces: Coal Dust ×2, Bucket"),
+                "machine pair, translated by-product name (item.minecraft.bucket): " + tr);
         DecodedRecipe itemName = open.byId.get("slimefuntojei:sf/item_name");
         check(itemName != null && "Item Name".equals(itemName.resultName), "item_name component: " + itemName);
         DecodedRecipe milk = open.byId.get("slimefuntojei:sf/christmas_milk");
@@ -462,7 +462,9 @@ public final class FabricDecode {
                 null, "sf:RAINBOW", Origin.SLIMEFUN));
         out.add(new Shapeless("slimefuntojei:sfm/press/0", "", Recipe.MISC, List.of(Named.of(new Display("minecraft:coal", 4,
                 null, false, List.of(Text.legacy("&7Needs ×4")), false, null, null, null))),
-                Display.plain("minecraft:diamond", 1).withLoreLine(Text.legacy("&7Also produces: Coal Dust ×2")),
+                Display.plain("minecraft:diamond", 1).withLoreLine(new Text(List.of(   // as Lang.extraOutputs builds it
+                        Seg.plain("Also produces: Coal Dust ×2, ", "gray", (byte) 0),
+                        new Seg(null, "item.minecraft.bucket", "gray", Seg.UNSET, (byte) 0, Seg.UNSET, Seg.UNSET, Seg.UNSET)))),
                 Text.legacy("&eProcessed in the Compressor"), "sf:COMPRESSOR", true, Origin.MACHINE));
         out.add(new Shapeless("slimefuntojei:sf/item_name", "", Recipe.MISC, List.of(Items.of("minecraft:stone")),
                 new Display("minecraft:stone", 1, Text.legacy("&aItem Name"), true, List.of(), false, null, null, null),
