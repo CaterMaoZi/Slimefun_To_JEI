@@ -1,0 +1,25 @@
+# Gradle
+.gradle/
+build/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+bin/
+out/
+.kotlin/
+
+# Local test servers, payload dumps and downloaded reference jars (never committed: third-party licences)
+run/
+dumps/
+compat-cache/
+tools/harness/work/
+tools/harness/refs/
+
+# OS
+.DS_Store
+Thumbs.db

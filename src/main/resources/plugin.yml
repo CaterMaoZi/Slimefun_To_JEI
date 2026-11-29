@@ -1,0 +1,56 @@
+name: SlimeFunToJEI
+version: '${version}'
+main: io.github.slimefuntojei.SlimeFunToJEI
+api-version: '1.20.5'
+description: Shows Slimefun (and all server) recipes in JEI, REI and the vanilla recipe book, without a server mod.
+website: https://github.com/OWNER/SlimeFunToJEI
+authors: [SlimeFunToJEI contributors]
+softdepend: [Slimefun, ViaVersion, ViaBackwards]
+# folia-supported: true   # added once the Folia smoke test passes (docs/DESIGN.md, "Threading and Folia")
+
+commands:
+  slimefuntojei:
+    description: SlimeFunToJEI admin command
+    usage: /<command> <status|player|reload|rebuild|refresh|dump>
+    aliases: [sf2jei, sfjei]
+    permission: slimefuntojei.command
+
+permissions:
+  slimefuntojei.admin:
+    description: Every SlimeFunToJEI command and admin notice.
+    default: op
+    children:
+      slimefuntojei.command: true
+      slimefuntojei.command.status: true
+      slimefuntojei.command.player: true
+      slimefuntojei.command.reload: true
+      slimefuntojei.command.refresh: true
+      slimefuntojei.command.dump: true
+      slimefuntojei.notify: true
+  slimefuntojei.command:
+    description: Use /slimefuntojei (each sub-command has its own permission).
+    default: op
+  slimefuntojei.command.status:
+    description: /slimefuntojei status
+    default: op
+  slimefuntojei.command.player:
+    description: /slimefuntojei player <name>
+    default: op
+  slimefuntojei.command.reload:
+    description: /slimefuntojei reload and /slimefuntojei rebuild
+    default: op
+  slimefuntojei.command.refresh:
+    description: /slimefuntojei refresh <player|*>
+    default: op
+  slimefuntojei.command.dump:
+    description: /slimefuntojei dump (writes payload files for the offline decoder)
+    default: op
+  slimefuntojei.notify:
+    description: Receive admin notices (for example "search index updated, restart needed").
+    default: op
+  slimefuntojei.sync:
+    description: Receive recipe data (JEI / REI payloads and recipe-book entries).
+    default: true
+  slimefuntojei.transfer:
+    description: Use the JEI "+" button (moves items into the crafting grid; never creates items).
+    default: true

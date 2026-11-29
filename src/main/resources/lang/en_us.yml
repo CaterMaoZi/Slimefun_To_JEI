@@ -1,0 +1,100 @@
+# SlimeFunToJEI language file: English (en_us)
+# Format: MiniMessage, https://docs.advntr.dev/minimessage/format.html
+# Placeholders in angle brackets (<machine>, <player>, <count> ...) must be kept as they are.
+# Run /slimefuntojei reload after editing. To add a language, copy this file under a new name (e.g. de_de.yml)
+# and put that name into language.default in config.yml.
+
+# ---------------------------------------------------------------- recipe texts (shown inside JEI / REI / the recipe book)
+recipe:
+  # Recipe the player has not researched: nine black wool in the crafting grid
+  locked-name: "<gray>Locked"
+  locked-hint: "<gray>Research it in the Slimefun Guide to see this recipe"
+  # Used under the result name where the grid cannot show names (e.g. NeoForge)
+  locked-result-line: "<red>Recipe locked: research it in the Slimefun Guide first"
+  # Items that cannot be crafted (mob drops, GEO resources, ...): nine barriers in the grid
+  unsupported-name: "<gray>Not craftable"
+  # First line under the result name: which machine crafts or processes it
+  crafted-in: "<yellow>Crafted in the <machine>"
+  processed-in: "<yellow>Processed in the <machine>"
+  obtained-by: "<gray>Obtained by: <yellow><type>"
+  # Recipe-book entries where one slot needs several items
+  amount: "<gray>Needs ×<count>"
+  extra-outputs: "<gray>Also produces: <items>"
+  default-type-name: "Slimefun"
+  grid-too-large: "<gray>This recipe is larger than 3×3 and cannot be shown in a crafting grid"
+
+# ---------------------------------------------------------------- hints
+hint:
+  neoforge-sync-warning: "<gray>This server provides recipes to JEI. If JEI says in chat that the server does not provide recipes, you can ignore it; turn off \"Recipe Sync Warning\" in the JEI settings to hide it."
+
+notify:
+  index-updated: "<yellow>The search index data pack was updated (<count> entries). It takes effect after the next server restart."
+  index-not-written: "<red>The search index data pack was not written: <reason>"
+
+# ---------------------------------------------------------------- commands
+command:
+  prefix: "<dark_aqua>[SlimeFunToJEI]</dark_aqua> "
+  help:
+    - "<gold>SlimeFunToJEI <version></gold>"
+    - "<yellow>/slimefuntojei status</yellow> <gray>Show the sync status"
+    - "<yellow>/slimefuntojei player <player></yellow> <gray>Show what was detected for a player's client"
+    - "<yellow>/slimefuntojei reload</yellow> <gray>Reload config and language files, then rebuild the recipes"
+    - "<yellow>/slimefuntojei rebuild</yellow> <gray>Rebuild the recipe data"
+    - "<yellow>/slimefuntojei refresh <player|*></yellow> <gray>Send the recipe data again"
+    - "<yellow>/slimefuntojei dump <target> <protocol|player></yellow> <gray>Export recipe data for the offline decoder"
+  no-permission: "<red>You do not have permission to use this command."
+  unknown-subcommand: "<red>Unknown sub-command. Type /slimefuntojei for help."
+  player-not-found: "<red>No online player named <player>."
+  bad-number: "<red><value> is not a valid protocol number."
+  bad-target: "<red><value> is not a valid target. Available: <targets>"
+  reloaded: "<green>Config and language files reloaded; rebuilding the recipe data."
+  rebuild-started: "<yellow>Rebuilding the recipe data..."
+  rebuild-done: "<green>Recipe data rebuilt (<recipes> recipes in <ms> ms)."
+  rebuild-failed: "<red>Rebuilding the recipe data failed; see the console for details."
+  refresh-sent: "<green>Recipe data sent to <player> again."
+  refresh-all: "<green>Recipe data sent again to <count> players."
+  refresh-skipped: "<yellow>Nothing to refresh for <player> (<reason>)."
+  dump-written: "<green>Wrote <bytes> bytes to <file> (sha256 <sha>...)."
+  dump-none: "<red>No recipe data to export: <reason>"
+
+status:
+  header: "<gold>SlimeFunToJEI <version> status"
+  server: "<gray>Server: <white><server></white> (protocol <protocol>)"
+  slimefun: "<gray>Slimefun: <white><slimefun></white>"
+  slimefun-missing: "<gray>Slimefun: <yellow>not installed, only server recipes are synced</yellow>"
+  via: "<gray>ViaVersion: <white><via></white>"
+  via-missing: "<gray>ViaVersion: <yellow>not installed, only clients of the server's version are supported</yellow>"
+  proxy-warning: "<red>Proxy mode detected but ViaVersion is not installed on this server: JEI payloads are off. Install ViaVersion and ViaBackwards on this server, not only on the proxy."
+  feature-on: "<gray><name>: <green>on</green> <dark_gray><detail></dark_gray>"
+  feature-off: "<gray><name>: <red>off</red> <dark_gray><reason></dark_gray>"
+  build: "<gray>Last build: <white><summary></white>"
+  build-none: "<gray>Last build: <yellow>not built yet</yellow>"
+  players: "<gray>Online players (<count>):"
+  player-line: "<gray>- <white><player></white> <dark_gray><loader> <version> (protocol <protocol>)</dark_gray> <targets>"
+
+player:
+  header: "<gold>Client of <player>"
+  brand: "<gray>Client brand: <white><brand></white>"
+  loader: "<gray>Loader: <white><loader></white>"
+  protocol: "<gray>Client version: <white><version></white> (protocol <protocol>)"
+  channels: "<gray>Client channels: <white><channels></white>"
+  target-on: "<gray>- <name>: <green>sent</green> <dark_gray><detail></dark_gray>"
+  target-off: "<gray>- <name>: <dark_gray>not sent (<reason>)</dark_gray>"
+  research: "<gray>Research signature: <white><signature></white>"
+
+# ---------------------------------------------------------------- names
+feature:
+  fabric-jei: "JEI (Fabric)"
+  neoforge-jei: "JEI (NeoForge)"
+  recipe-book: "Vanilla recipe book"
+  rei: "REI compatibility"
+  search-index: "JEI / REI name search"
+  transfer: "JEI recipe transfer (+)"
+
+loader:
+  fabric: "Fabric"
+  neoforge: "NeoForge"
+  forge: "Forge"
+  vanilla: "Vanilla"
+  bedrock: "Bedrock"
+  unknown: "Unknown"

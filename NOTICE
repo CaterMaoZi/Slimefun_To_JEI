@@ -1,0 +1,12 @@
+SlimeFunToJEI
+Copyright 2026 The SlimeFunToJEI contributors
+
+This product is licensed under the Apache License, Version 2.0 (see the LICENSE file).
+
+SlimeFunToJEI is an independent project. It is not affiliated with or endorsed by the
+Slimefun, Just Enough Items (JEI), Roughly Enough Items (REI), Fabric, NeoForge,
+Minecraft Forge, PaperMC, ViaVersion or ViaBackwards projects, nor by Mojang Studios
+or Microsoft. "Minecraft" is a trademark of Mojang Studios.
+
+The plugin contains no code or files from those projects. It reaches Slimefun and the
+server internals only through reflection at runtime, and it ships none of their files.

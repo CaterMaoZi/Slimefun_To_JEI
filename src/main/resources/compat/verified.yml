@@ -1,0 +1,29 @@
+# Client versions whose payload bytes passed the offline decoder (tools/harness) for THIS build.
+# The plugin never sends a byte payload to a (target, client protocol) pair that is not listed here, unless the
+# server owner sets targets.allow-unverified-protocols: true. One wrong byte disconnects the player.
+#
+# Maintained by the harness run before each release (tools/harness/README.md); never edited by hand to "make it work".
+# Every entry below must name the harness report that proved it (reports are attached to the GitHub release).
+# Empty lists = nothing verified yet for this build (development snapshot).
+format: 1
+
+# fabric:recipe_sync body decoded with the client version's own codecs (Mojang jar + Fabric API recipe module).
+fabric-jei: []
+
+# neoforge:recipe_content body decoded with the client version's vanilla codecs and the numeric
+# serializer / recipe-type tables of encode.NeoForgeTables.
+neoforge-jei: []
+
+# NeoForge custom ingredient ids (targets.neoforge-jei.named-ingredients) verified for these client protocols.
+neoforge-named-ingredients: []
+
+# Client protocols whose search-marker components (stored_enchantments, tooltip_display / show_in_tooltip, rarity,
+# max_stack_size, item_model) decode and render as the real item.
+search-markers: []
+
+# Data pack formats (major) whose generated marker-enchantment JSON the server's registry loader accepted.
+datapack-formats: []
+
+# ViaVersion / ViaBackwards single steps "<from>><to>" (server-side protocol > client-side protocol) whose item and
+# data-component mappings matched the real registries of both versions by name.
+via-steps: []

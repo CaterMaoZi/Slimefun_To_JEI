@@ -1,0 +1,99 @@
+# SlimeFunToJEI 语言文件：简体中文（zh_cn）
+# 格式为 MiniMessage：https://docs.advntr.dev/minimessage/format.html
+# 尖括号里的 <machine>、<player>、<count> 等是占位符，翻译时请原样保留。
+# 修改后执行 /slimefuntojei reload 生效。若要新增语言，复制本文件并改名（例如 zh_tw.yml），在 config.yml 的 language.default 中填写文件名。
+
+# ---------------------------------------------------------------- 配方文字（显示在 JEI / REI / 配方书里）
+recipe:
+  # 未研究的配方：合成网格显示 9 个黑色羊毛
+  locked-name: "<gray>未解锁"
+  locked-hint: "<gray>在粘液科技指南中完成研究后可查看"
+  # 合成网格不能显示名称时（如 NeoForge），写在结果物品名称下方
+  locked-result-line: "<red>配方未解锁：请先在粘液科技指南中完成研究"
+  # 不能合成的物品（生物掉落、地质资源等）：合成网格显示 9 个屏障
+  unsupported-name: "<gray>不支持合成"
+  # 结果物品名称下方第一行：在哪台机器里制作或加工
+  crafted-in: "<yellow>需在<machine>中制作"
+  processed-in: "<yellow>需在<machine>中加工"
+  obtained-by: "<gray>获取方式：<yellow><type>"
+  # 配方书条目里一格需要多个物品时
+  amount: "<gray>需要 ×<count>"
+  extra-outputs: "<gray>同时产出：<items>"
+  default-type-name: "粘液科技"
+  grid-too-large: "<gray>此配方超过 3×3，无法在合成网格中显示"
+
+# ---------------------------------------------------------------- 提示
+hint:
+  neoforge-sync-warning: "<gray>本服务器已向 JEI 提供配方。如果 JEI 在聊天栏提示服务器未提供配方，可以忽略；在 JEI 设置中关闭“Recipe Sync Warning”即可不再显示。"
+
+notify:
+  index-updated: "<yellow>搜索索引数据包已更新（<count> 项），下次重启服务器后生效。"
+  index-not-written: "<red>搜索索引数据包未写入：<reason>"
+
+# ---------------------------------------------------------------- 命令
+command:
+  prefix: "<dark_aqua>[SlimeFunToJEI]</dark_aqua> "
+  help:
+    - "<gold>SlimeFunToJEI <version></gold>"
+    - "<yellow>/slimefuntojei status</yellow> <gray>查看同步状态"
+    - "<yellow>/slimefuntojei player <玩家></yellow> <gray>查看玩家的客户端识别结果"
+    - "<yellow>/slimefuntojei reload</yellow> <gray>重新加载配置和语言文件，并重建配方数据"
+    - "<yellow>/slimefuntojei rebuild</yellow> <gray>重建配方数据"
+    - "<yellow>/slimefuntojei refresh <玩家|*></yellow> <gray>重新发送配方数据"
+    - "<yellow>/slimefuntojei dump <目标> <协议号|玩家></yellow> <gray>导出配方数据，供离线校验"
+  no-permission: "<red>你没有权限使用此命令。"
+  unknown-subcommand: "<red>未知的子命令。输入 /slimefuntojei 查看用法。"
+  player-not-found: "<red>找不到在线玩家 <player>。"
+  bad-number: "<red><value> 不是有效的协议号。"
+  bad-target: "<red><value> 不是有效的目标。可用：<targets>"
+  reloaded: "<green>已重新加载配置和语言文件，正在重建配方数据。"
+  rebuild-started: "<yellow>正在重建配方数据……"
+  rebuild-done: "<green>配方数据已重建（<recipes> 条配方，用时 <ms> 毫秒）。"
+  rebuild-failed: "<red>重建配方数据失败，详情见控制台。"
+  refresh-sent: "<green>已向 <player> 重新发送配方数据。"
+  refresh-all: "<green>已向 <count> 名玩家重新发送配方数据。"
+  refresh-skipped: "<yellow><player> 没有需要刷新的配方数据（<reason>）。"
+  dump-written: "<green>已导出 <bytes> 字节到 <file>（sha256 <sha>…）。"
+  dump-none: "<red>没有可导出的配方数据：<reason>"
+
+status:
+  header: "<gold>SlimeFunToJEI <version> 运行状态"
+  server: "<gray>服务器：<white><server></white>（协议 <protocol>）"
+  slimefun: "<gray>粘液科技：<white><slimefun></white>"
+  slimefun-missing: "<gray>粘液科技：<yellow>未安装，只同步服务器配方</yellow>"
+  via: "<gray>ViaVersion：<white><via></white>"
+  via-missing: "<gray>ViaVersion：<yellow>未安装，只支持与服务器同版本的客户端</yellow>"
+  proxy-warning: "<red>检测到代理模式，但本服务器未安装 ViaVersion：已停止发送 JEI 配方数据。请在本服务器（而不只是代理）上安装 ViaVersion 和 ViaBackwards。"
+  feature-on: "<gray><name>：<green>已开启</green> <dark_gray><detail></dark_gray>"
+  feature-off: "<gray><name>：<red>已关闭</red> <dark_gray><reason></dark_gray>"
+  build: "<gray>上次构建：<white><summary></white>"
+  build-none: "<gray>上次构建：<yellow>尚未构建</yellow>"
+  players: "<gray>在线玩家（<count>）："
+  player-line: "<gray>- <white><player></white> <dark_gray><loader> <version>（协议 <protocol>）</dark_gray> <targets>"
+
+player:
+  header: "<gold><player> 的客户端"
+  brand: "<gray>客户端标识：<white><brand></white>"
+  loader: "<gray>加载器：<white><loader></white>"
+  protocol: "<gray>客户端版本：<white><version></white>（协议 <protocol>）"
+  channels: "<gray>客户端通道：<white><channels></white>"
+  target-on: "<gray>- <name>：<green>已发送</green> <dark_gray><detail></dark_gray>"
+  target-off: "<gray>- <name>：<dark_gray>未发送（<reason>）</dark_gray>"
+  research: "<gray>研究进度标记：<white><signature></white>"
+
+# ---------------------------------------------------------------- 名称
+feature:
+  fabric-jei: "JEI（Fabric）"
+  neoforge-jei: "JEI（NeoForge）"
+  recipe-book: "原版配方书"
+  rei: "REI 兼容"
+  search-index: "JEI / REI 名称搜索"
+  transfer: "JEI 一键转移（+）"
+
+loader:
+  fabric: "Fabric"
+  neoforge: "NeoForge"
+  forge: "Forge"
+  vanilla: "原版"
+  bedrock: "基岩版"
+  unknown: "未知"

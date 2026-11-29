@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["v*"]          # release.yml builds the tags
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: JDK ${{ matrix.java }} / paper-api ${{ matrix.api }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Primary: the lowest supported API on Java 21. Its jar is the downloadable CI artifact.
+          - { java: 21, api: "1.20.6-R0.1-SNAPSHOT", jvm: "", primary: true }
+          # API drift checks (compile + unit tests only): newest 1.21 line and newest 26.x line (a Java 25 API).
+          - { java: 21, api: "1.21.11-R0.1-SNAPSHOT", jvm: "", primary: false }
+          - { java: 25, api: "26.3.build.265-stable", jvm: "25", primary: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      # Also validates gradle/wrapper/gradle-wrapper.jar against the official checksums.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic            # MIT-licensed actions/cache provider (the default one is proprietary)
+      - name: Build and test
+        run: >-
+          ./gradlew build --stacktrace
+          -PpaperApi="${{ matrix.api }}"
+          ${{ matrix.jvm != '' && format('-PapiJvm={0}', matrix.jvm) || '' }}
+      - name: Upload jar
+        if: matrix.primary
+        uses: actions/upload-artifact@v7
+        with:
+          name: SlimeFunToJEI-${{ github.sha }}
+          path: build/libs/SlimeFunToJEI-*.jar
+          if-no-files-found: error
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-jdk${{ matrix.java }}-${{ matrix.api }}
+          path: build/reports/
