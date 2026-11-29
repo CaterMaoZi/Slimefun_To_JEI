@@ -30,7 +30,7 @@ harness/rei/run.sh build/classes/java/main /tmp/rei-work \
     1.21.11=<1.21.11 server.jar>@<1.21.11 server.txt> 1.21.10=… 1.21.8=… 1.21.6=… 1.21.5=… 1.21.4=… 1.21.3=…
 ```
 
-## Results (2026-11-29, plugin classes of the REI commit)
+## Results (2026-11-29, plugin classes of the commit that adds the seven detail levels; first run: the REI commit)
 
 Server jars (official, checked against Mojang's sha1; sha256 prefix): 26.3 bundler `d052f14d7a173734`, 26.2
 `cdacdfb25898de5e`, 26.1.2 `cd47e7c38328f647`, 1.21.11 `f83b8e093865806f`, 1.21.10 `5bb64dc47379903e`, 1.21.8
@@ -41,8 +41,8 @@ Server jars (official, checked against Mojang's sha1; sha256 prefix): 26.3 bundl
 |---|---|---|
 | display sync | 26.3 (777), 26.2 (776), 26.1.2 (775) | PASS: discarded by a client without REI; SET / 0 displays / version 0, all bytes consumed with REI; REI's encoder writes the same 12 bytes |
 | display sync | 1.21.11 (774), 1.21.10 (773), 1.21.8 (772), 1.21.6 (771), 1.21.5 (770), 1.21.4 (769), 1.21.3 (768), obfuscated jars + Mojang mappings | PASS, same checks |
-| recipe-book entries | 26.3 | PASS: 1714 vanilla copies (827 shaped, 408 shapeless, 351 stonecutter, 116 furnace, 12 smithing) and 4 search copies (3 with locked variant), 8 add packets, largest 19 340 bytes; 35 659 checks |
-| recipe-book entries | 26.2, 26.1.2 | PASS: 32 075 / 30 837 checks |
+| recipe-book entries | 26.3 | PASS: 1714 vanilla copies (827 shaped, 408 shapeless, 351 stonecutter, 116 furnace, 12 smithing) and 5 search copies (4 with locked variant), 8 add packets, largest 19 340 bytes; 35 715 checks |
+| recipe-book entries | 26.2, 26.1.2 | PASS: 32 131 / 30 893 checks |
 
 Mutation runs (not kept): an `APPEND` sync type in the plugin's bytes fails `SyncCheck` on 26.3 and 1.21.4; a marker
 book at level 2 fails the creative-tab hash check of every search copy in `BookCheck`.
@@ -51,6 +51,8 @@ Byte-level facts behind the verified list beyond these jars: the REI `DisplaySyn
 decompiled REI 17.0.807 – 26.3.824 build (Fabric and NeoForge), and Architectury's `BufCustomPacketPayload` /
 `SplitPacketTransformer` framing is the same in every build from MC 1.20.5 on (research `rei.md` §4.2, §4.5).
 
-Not covered (needs a real client, docs/DESIGN.md §12.3): REI actually skipping its local recipe fallback after the
-sync, the "Enchanted Book" collapsible group, NeoForge's one WARN line for the unknown payload on clients without REI,
-and ViaBackwards turning the entries into legacy recipe lists for 1.20–1.21.1 clients.
+Not covered by this harness (needs a real client, docs/DESIGN.md §12.3): REI actually skipping its local recipe
+fallback after the sync, the "Enchanted Book" collapsible group, NeoForge's one WARN line for the unknown payload on
+clients without REI, and ViaBackwards turning the entries into legacy recipe lists for 1.20–1.21.1 clients. On the
+isolated test servers a 26.1 REI test client received the display sync and the copies (1511 vanilla copies, 158 search
+copies) as intended.

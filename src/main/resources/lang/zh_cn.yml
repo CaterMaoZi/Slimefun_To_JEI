@@ -15,6 +15,8 @@ recipe:
   # 结果物品名称下方第一行：在哪台机器里制作或加工
   crafted-in: "<yellow>需在<machine>中制作"
   processed-in: "<yellow>需在<machine>中加工"
+  # 几台机器加工结果完全相同时（例如同一机器的不同等级）合并为一条配方，机器名称之间用此分隔符
+  machine-separator: "、"
   obtained-by: "<gray>获取方式：<yellow><type>"
   # 配方书条目里一格需要多个物品时
   amount: "<gray>需要 ×<count>"
@@ -29,7 +31,7 @@ hint:
 # ---------------------------------------------------------------- 搜索索引数据包（纯文本）
 search:
   pack-description: "SlimeFunToJEI 搜索索引（自动生成）"
-  pack-readme: "由 SlimeFunToJEI 插件自动生成，请勿手动修改。每个标记附魔对应一个粘液科技物品，让 JEI / REI 能按名称搜到它；标记附魔无法获得，也无法附在物品上。删除方法：在 plugins/SlimeFunToJEI/config.yml 中把 search-index.enabled 设为 false，删除本文件夹，然后重启服务器。"
+  pack-readme: "由 SlimeFunToJEI 插件自动生成，请勿手动修改。每个标记附魔对应一个粘液科技物品，让 JEI / REI 能按名称搜到它；生存模式中无法获得标记附魔，也无法把它附在物品上（创造模式物品栏和 /give 可以拿到对应的附魔书，但它没有任何效果）。删除方法：在 plugins/SlimeFunToJEI/config.yml 中把 search-index.enabled 设为 false，删除本文件夹，然后重启服务器。"
 
 notify:
   index-updated: "<yellow>搜索索引数据包已更新（<count> 项），下次重启服务器后生效。"

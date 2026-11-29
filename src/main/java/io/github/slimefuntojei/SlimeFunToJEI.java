@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei;
 
 import io.github.slimefuntojei.command.AdminCommand;
@@ -43,6 +45,20 @@ public final class SlimeFunToJEI extends JavaPlugin {
             AdminCommand handler = new AdminCommand(this);
             cmd.setExecutor(handler);
             cmd.setTabCompleter(handler);
+        }
+        // A Slimefun fork with another plugin name is not ordered before this plugin by softdepend; once every plugin
+        // is enabled (first server tick), look again and restart with it.
+        if (slimefun.isEmpty() && settings.sources().slimefun().enabled()) {
+            try {
+                getServer().getGlobalRegionScheduler().runDelayed(this, t -> {
+                    if (isEnabled() && slimefun.isEmpty() && SlimefunDetector.available()) {
+                        getLogger().info("Slimefun found after startup (a renamed fork?); restarting the recipe sync with it");
+                        reloadAll();
+                    }
+                }, 1L);
+            } catch (RuntimeException | LinkageError ex) {
+                getLogger().fine("No late Slimefun check: " + ex);
+            }
         }
     }
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.config;
 
 import io.github.slimefuntojei.encode.PayloadFormat;
@@ -35,7 +37,8 @@ public record Settings(int configVersion, Language language, Sources sources, Ta
     public record Slimefun(boolean enabled, boolean itemRecipes, boolean machineRecipes, Set<String> gridRecipeTypes,
                            boolean unsupportedEntries, Set<String> displayOnlyInputMachines, List<String> excludeItems,
                            Set<String> excludeAddons, boolean lockUnresearched, boolean respectLockedItemGroups,
-                           int buildDelayTicks, int registryCheckSeconds, boolean perPlayerLanguage) {
+                           int buildDelayTicks, int registryCheckSeconds, boolean perPlayerLanguage,
+                           boolean mergeMachineRecipes) {
 
         /** True when {@code id} matches an {@code exclude-items} entry ({@code *} = any run of characters). */
         public boolean excluded(String id) {
@@ -142,7 +145,8 @@ public record Settings(int configVersion, Language language, Sources sources, Ta
                 s.getBoolean("sources.slimefun.respect-locked-item-groups", false),
                 clamp(s.getInt("sources.slimefun.build-delay-ticks", 40), 1, 72000),
                 clamp(s.getInt("sources.slimefun.registry-check-seconds", 30), 0, 86400),
-                s.getBoolean("sources.slimefun.per-player-language", false));
+                s.getBoolean("sources.slimefun.per-player-language", false),
+                s.getBoolean("sources.slimefun.merge-machine-recipes", true));
         PayloadTarget fabric = payloadTarget(s, "targets.fabric-jei", "fabric");
         NeoForgeJei neo = new NeoForgeJei(payloadTarget(s, "targets.neoforge-jei", "neoforge"),
                 s.getBoolean("targets.neoforge-jei.config-phase-register", true),

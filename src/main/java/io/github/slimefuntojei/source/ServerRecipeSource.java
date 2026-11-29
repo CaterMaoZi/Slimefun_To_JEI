@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.source;
 
 import io.github.slimefuntojei.config.Settings;
@@ -36,8 +38,10 @@ import java.util.Set;
 
 /**
  * Every server recipe through Bukkit ({@code Bukkit.recipeIterator()}, main thread): shaped, shapeless, transmute (as
- * shapeless), the four cooking types, stonecutting and smithing-transform. Skipped: special recipes without data
- * (dyeing, map cloning …) and smithing trims (registry-bound patterns). Server recipes keep their keys as ids.
+ * shapeless: shulker box and bundle dyeing, map cloning), the four cooking types, stonecutting and smithing-transform.
+ * Skipped: special recipes without data ({@code crafting_special_*}: armour dyeing, firework rockets, banner patterns,
+ * map extending, book cloning …; {@code crafting_dye}) and smithing trims (registry-bound patterns). Server recipes
+ * keep their keys as ids.
  */
 public final class ServerRecipeSource {
 
@@ -81,7 +85,17 @@ public final class ServerRecipeSource {
     }
 
     Recipe convert(org.bukkit.inventory.Recipe r, NamespacedKey key, Set<String> used) {
-        if (r instanceof ComplexRecipe) return null;      // special recipes (dyeing, map extending ...): no data to show
+        switch (kind(r)) {
+            case TRANSMUTE -> {
+                return transmute(r, key, used);
+            }
+            case SPECIAL -> {
+                return null;                              // special recipes (dyeing, map extending ...): no data to show
+            }
+            default -> {
+                // below
+            }
+        }
         if (r instanceof ShapedRecipe s) {
             String[] shape = s.getShape();
             int h = shape.length, w = 0;
@@ -111,8 +125,6 @@ public final class ServerRecipeSource {
             return new Shapeless(RecipeIds.unique(key.toString(), used), s.getGroup(), category(s.getCategory()), list,
                     res, null, null, false, Origin.SERVER);
         }
-        Recipe transmute = transmute(r, key, used);
-        if (transmute != null) return transmute;
         if (r instanceof CookingRecipe<?> c) {
             String ser = c instanceof FurnaceRecipe ? "minecraft:smelting" : c instanceof BlastingRecipe ? "minecraft:blasting"
                     : c instanceof SmokingRecipe ? "minecraft:smoking" : c instanceof CampfireRecipe ? "minecraft:campfire_cooking" : null;
@@ -142,11 +154,22 @@ public final class ServerRecipeSource {
         return null;                                      // smithing trim (registry-bound pattern) and unknown types
     }
 
+    /** How {@link #convert} treats a Bukkit recipe before looking at its concrete type. */
+    enum Kind { TRANSMUTE, SPECIAL, OTHER }
+
+    /**
+     * Paper's {@code TransmuteRecipe} (shulker box / bundle dyeing, map cloning) also implements {@code ComplexRecipe};
+     * it is recognised first, so only the special recipes without data are left out.
+     */
+    static Kind kind(org.bukkit.inventory.Recipe r) {
+        if (r.getClass().getName().endsWith("TransmuteRecipe") || implementsNamed(r.getClass(), "org.bukkit.inventory.TransmuteRecipe")) {
+            return Kind.TRANSMUTE;
+        }
+        return r instanceof ComplexRecipe ? Kind.SPECIAL : Kind.OTHER;
+    }
+
     /** Paper 1.21.2+ {@code TransmuteRecipe} (absent from the 1.20.6 API): input + material → result, as shapeless. */
     private Recipe transmute(org.bukkit.inventory.Recipe r, NamespacedKey key, Set<String> used) {
-        if (!r.getClass().getName().endsWith("TransmuteRecipe") && !implementsNamed(r.getClass(), "org.bukkit.inventory.TransmuteRecipe")) {
-            return null;
-        }
         try {
             Ingr a = items.ingredient((RecipeChoice) call(r, "getInput"));
             Ingr b = items.ingredient((RecipeChoice) call(r, "getMaterial"));

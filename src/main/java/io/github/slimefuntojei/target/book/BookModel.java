@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.book;
 
 import io.github.slimefuntojei.model.Display;
@@ -25,14 +27,17 @@ final class BookModel {
     /**
      * {@code open[i]} / {@code locked[i]}: {@code ClientboundRecipeBookAddPacket.Entry} objects with id base + i
      * ({@code locked[i]} null when the recipe never locks); the matching displays are the ghost recipes for clicks.
+     * {@code prints[i]}: what entry i shows (the recipe model, value-comparable), so a rebuild that changes nothing
+     * re-sends nothing.
      */
     record Prepared(Object[] open, Object[] locked, Object[] openDisplay, Object[] lockedDisplay, String[] lockKeys,
-                    int skipped, List<String> problems) {
+                    Object[] prints, int skipped, List<String> problems) {
         int size() {
             return open.length;
         }
 
-        static final Prepared EMPTY = new Prepared(new Object[0], new Object[0], new Object[0], new Object[0], new String[0], 0, List.of());
+        static final Prepared EMPTY = new Prepared(new Object[0], new Object[0], new Object[0], new Object[0], new String[0],
+                new Object[0], 0, List.of());
     }
 
     private final BookNms nms;
@@ -56,6 +61,7 @@ final class BookModel {
         Object lockedCell = slot(ph.locked());
         List<Object> open = new ArrayList<>(), locked = new ArrayList<>(), openD = new ArrayList<>(), lockedD = new ArrayList<>();
         List<String> keys = new ArrayList<>(), problems = new ArrayList<>();
+        List<Object> prints = new ArrayList<>();
         int skipped = 0;
         for (Recipe r : recipes) {
             try {
@@ -85,13 +91,14 @@ final class BookModel {
                 locked.add(lockedEntry);
                 lockedD.add(lockedDisplay);
                 keys.add(r.lockKey());
+                prints.add(r.lockKey() == null ? r : List.of(r, ph.locked()));   // the Locked grid shows the placeholder
             } catch (Exception ex) {
                 skipped++;
                 if (problems.size() < 20) problems.add(r.id() + ": " + ex);
             }
         }
         return new Prepared(open.toArray(), locked.toArray(), openD.toArray(), lockedD.toArray(), keys.toArray(new String[0]),
-                skipped, List.copyOf(problems));
+                prints.toArray(), skipped, List.copyOf(problems));
     }
 
     /** Slot display of an ingredient: each allowed item (with the ingredient's look), cycling when there are several. */

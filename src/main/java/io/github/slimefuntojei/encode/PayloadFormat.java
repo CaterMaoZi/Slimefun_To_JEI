@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.encode;
 
 import io.github.slimefuntojei.ids.IdTable;
@@ -54,12 +56,20 @@ public enum PayloadFormat {
         int worstCaseSize(int protocol, List<CompiledPayload.Entry> entries) {
             int n = 5;
             for (Map.Entry<String, List<CompiledPayload.Entry>> g : groups(entries).entrySet()) {
-                n += Out.utf(g.getKey()).length + 5;
-                for (CompiledPayload.Entry e : g.getValue()) {
-                    n += Out.utf(e.id()).length + Math.max(e.open().length, e.locked() == null ? 0 : e.locked().length);
-                }
+                n += groupOverhead(g.getKey());
+                for (CompiledPayload.Entry e : g.getValue()) n += entryWorstSize(e);
             }
             return n;
+        }
+
+        @Override
+        int entryWorstSize(CompiledPayload.Entry e) {
+            return Out.utf(e.id()).length + Math.max(e.open().length, e.locked() == null ? 0 : e.locked().length);
+        }
+
+        @Override
+        int groupOverhead(String serializer) {
+            return Out.utf(serializer).length + 5;
         }
     },
 
@@ -105,10 +115,18 @@ public enum PayloadFormat {
         @Override
         int worstCaseSize(int protocol, List<CompiledPayload.Entry> entries) {
             int n = 5 + 5 * NeoForgeTables.syncedTypes(protocol).size() + 5;
-            for (CompiledPayload.Entry e : entries) {
-                n += Out.utf(e.id()).length + 5 + Math.max(e.open().length, e.locked() == null ? 0 : e.locked().length);
-            }
+            for (CompiledPayload.Entry e : entries) n += entryWorstSize(e);
             return n;
+        }
+
+        @Override
+        int entryWorstSize(CompiledPayload.Entry e) {
+            return Out.utf(e.id()).length + 5 + Math.max(e.open().length, e.locked() == null ? 0 : e.locked().length);
+        }
+
+        @Override
+        int groupOverhead(String serializer) {
+            return 0;
         }
     };
 
@@ -149,6 +167,12 @@ public enum PayloadFormat {
 
     abstract int worstCaseSize(int protocol, List<CompiledPayload.Entry> entries);
 
+    /** Worst-case bytes one entry adds (id + framing + its larger body). */
+    abstract int entryWorstSize(CompiledPayload.Entry e);
+
+    /** Bytes a serializer group adds once it has an entry. */
+    abstract int groupOverhead(String serializer);
+
     static Map<String, List<CompiledPayload.Entry>> groups(List<CompiledPayload.Entry> entries) {
         Map<String, List<CompiledPayload.Entry>> g = new LinkedHashMap<>();
         for (String s : SERIALIZERS) g.put(s, new ArrayList<>());
@@ -174,9 +198,11 @@ public enum PayloadFormat {
         Set<String> seen = new HashSet<>();
         for (Recipe r : set.recipes()) seen.add(r.id());
         Set<String> written = new HashSet<>();
-        int skipped = 0, markedResults = 0;
+        int skipped = 0, markedResults = 0, optionalTotal = 0;
         for (Recipe r : set.recipes()) {
-            if (r instanceof Shapeless sl && sl.optional() && !d.optionalRecipes()) continue;
+            boolean optional = r instanceof Shapeless sl && sl.optional();
+            if (optional) optionalTotal++;
+            if (optional && !d.optionalRecipes()) continue;
             try {
                 if (!SERIALIZERS.contains(r.serializer())) throw new IllegalArgumentException("unsupported serializer " + r.serializer());
                 check(ids.protocol(), r);
@@ -185,12 +211,12 @@ public enum PayloadFormat {
                 List<CompiledPayload.Entry> made = new ArrayList<>(2);
                 if (mk < 0 || search.realResults()) {
                     RecipeBodyEncoder.Bodies b = enc.encode(r, -1);
-                    made.add(new CompiledPayload.Entry(r.id(), r.serializer(), b.open(), b.locked(), r.lockKey()));
+                    made.add(new CompiledPayload.Entry(r.id(), r.serializer(), b.open(), b.locked(), r.lockKey(), optional, false));
                 }
                 if (mk >= 0) {
                     RecipeBodyEncoder.Bodies b = enc.encode(r, mk);
                     String id = made.isEmpty() ? r.id() : searchId(r.id(), seen);
-                    made.add(new CompiledPayload.Entry(id, r.serializer(), b.open(), b.locked(), r.lockKey()));
+                    made.add(new CompiledPayload.Entry(id, r.serializer(), b.open(), b.locked(), r.lockKey(), optional, true));
                     markedResults++;
                 }
                 entries.addAll(made);
@@ -199,19 +225,26 @@ public enum PayloadFormat {
                 if (problems.size() < 50) problems.add(r.id() + ": " + ex.getMessage());
             }
         }
-        return new CompiledPayload(this, ids.protocol(), entries, skipped, problems, d, markedResults, enc.markedIngredients());
+        return new CompiledPayload(this, ids.protocol(), entries, skipped, problems, d, markedResults, enc.markedIngredients(),
+                optionalTotal);
     }
 
     /**
-     * {@link #compile} at the first detail level whose worst case fits {@code maxBytes}; throws when none does.
+     * {@link #compile} at the first detail level whose worst case fits {@code maxBytes}. Machine work (optional recipes)
+     * is the last thing to go: if no level with all of it fits, the last level keeps as much of it as fits
+     * ({@link CompiledPayload#optionalDropped}); throws when even the payload without machine work is too large.
      */
     public CompiledPayload compileWithin(RecipeSet set, IdTable ids, SearchOptions s, Placeholders ph,
                                          boolean namedIngredients, int maxBytes) {
         int limit = Math.min(maxBytes, MAX_ALLOWED_BYTES);
-        for (int level = 0; level <= Detail.MAX_LEVEL; level++) {
+        CompiledPayload last = null;
+        for (int level = 0; level < Detail.MAX_LEVEL; level++) {
             CompiledPayload c = compile(set, ids, Detail.of(level), s, ph, namedIngredients);
             if (c.worstCaseSize() <= limit) return c;
+            last = c;
         }
+        CompiledPayload trimmed = last.keepOptionalWithin(limit, Detail.of(Detail.MAX_LEVEL));
+        if (trimmed.worstCaseSize() <= limit) return trimmed;
         throw new IllegalStateException("payload larger than " + limit + " bytes at every detail level");
     }
 

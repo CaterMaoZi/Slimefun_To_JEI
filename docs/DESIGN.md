@@ -121,7 +121,8 @@ Cell codes: **PF** `fabric:recipe_sync` · **PN** `neoforge:recipe_content` · *
 - 1.21.9 and 1.21.10 share protocol 773, so the server cannot tell them apart; a 1.21.9 Fabric client simply ignores
   `fabric:recipe_sync` (its Fabric API has no such payload; unknown payloads are discarded) [C].
 - **PF/PN cells are sent only when the protocol is in `compat/verified.yml` of the build** (§12.2). At design time
-  only Fabric 774/776/777 were decoded offline, by the predecessor encoder; the new encoder must re-prove them.
+  only Fabric 774/776/777 were decoded offline, by the predecessor encoder; this encoder re-proved Fabric 774–777 and
+  NeoForge 769, 770, 772–777. Fabric 773 is written but not verified (no 1.21.10 decoder), so it is not sent.
 - **L** needs the vanilla recipe book target. It shows the player's book: unlocked vanilla recipes, our display-only
   entries and (with `vanilla-copies`) display-only copies of locked vanilla recipes. Each recipe-book packet makes
   ViaBackwards resend the whole list, which restarts JEI/REI on that client, so entries are batched (§4.8.4) [C].
@@ -245,9 +246,11 @@ Recipe ids: server recipes keep their keys; generated ones use the `slimefuntoje
 
 #### 4.3.1 Server recipes (`ServerRecipeSource`)
 
-`Bukkit.recipeIterator()` on the main thread: shaped, shapeless, transmute (as shapeless), the four cooking types,
-stonecutting and smithing-transform. Skipped: special recipes without data (dyeing, map cloning, …) and smithing trims
-(registry-bound patterns). `RecipeChoice.ExactChoice` ingredients become `Named` (real name/lore/model), material choices
+`Bukkit.recipeIterator()` on the main thread: shaped, shapeless, transmute (as shapeless: shulker box and bundle dyeing,
+map cloning), the four cooking types, stonecutting and smithing-transform. Paper's `TransmuteRecipe` also implements
+`ComplexRecipe`, so it is recognised before the `ComplexRecipe` check. Skipped: special recipes without data
+(`crafting_special_*`: armour / firework dyeing, banner / book copying, map extending, repair, decorated pot, …;
+`crafting_dye`) and smithing trims (registry-bound patterns). `RecipeChoice.ExactChoice` ingredients become `Named` (real name/lore/model), material choices
 become `Items`. Configurable: `sources.server-recipes.vanilla`, `.plugin-recipes`, `.exclude-namespaces`.
 `ItemConverter` reads name/lore through Adventure, glint/rarity through `ItemMeta`, item model through
 `ItemMeta#getItemModel` when present (reflective; the Paper data-component API is never required).
@@ -256,8 +259,10 @@ become `Items`. Configurable: `sources.server-recipes.vanilla`, `.plugin-recipes
 
 The adapter follows the Slimefun research (`research/slimefun.md` §5) exactly:
 
-1. Find the plugin named `Slimefun`; stop if absent/disabled. Layout from its main class (§3.3); classes via
-   `Class.forName(name, false, slimefunLoader)`.
+1. Find the plugin named `Slimefun`, else an enabled plugin whose main class is a known Slimefun main class (a fork
+   renamed in `plugin.yml`; such a fork is not ordered before us by `softdepend`, so the plugin looks again on the
+   first tick and restarts its services once if it appears); stop if absent/disabled. Layout from its main class
+   (§3.3); classes via `Class.forName(name, false, slimefunLoader)`.
 2. Resolve methods from name lists (`getById|getByID`, `getItemGroup|getCategory`, …) into `MethodHandle`s; optional
    features as flags (`registryFinalizedEvent`, `sf5Keys`, `itemTranslation`, `renderWithItem`, …).
 3. **Validate** that `AContainer` and `MultiBlockMachine` extend the detected `SlimefunItem` (rejects the SF5 shim and
@@ -272,7 +277,8 @@ Recipes emitted (generalised from the predecessor):
    - type in `grid-recipe-types` → `Shaped` 3×3;
    - type with a machine (`RecipeType.getMachine() != null`) → `Shapeless` (≤ 9 ingredients) with the machine line;
    - no machine (mob drop, barter, GEO, …) → *Not craftable* entry with "Obtained by: <type name>"
-     (`unsupported-entries`);
+     (`unsupported-entries`), unless a machine-work recipe (steps 2–4) produces the item: that recipe already says
+     how it is made;
    - grids with more than 9 cells → *Not craftable* with `recipe.grid-too-large`.
    Lock key = the item id.
 2. **AContainer machines**: `getMachineRecipes()` (never `getDisplayRecipes()`, which drops multi-input recipes);
@@ -281,6 +287,10 @@ Recipes emitted (generalised from the predecessor):
 4. **Other `RecipeDisplayItem`s** (or a public no-arg `getDisplayRecipes()`): only when `getLabelLocalPath()` is
    `guide.tooltips.recipes.machine` or `…gold-pan`; generator/miner/climbing-pick lists are not recipes.
 5. `display-only-input-machines`: pairs of those machines become *Not craftable* ("output from nothing").
+6. `merge-machine-recipes`: identical pairs (same layout, ingredients and result) of several machines become one
+   recipe whose machine line names every machine (`recipe.machine-separator`) and whose lock key is the composite
+   `sf:A|sf:B|…` (`model.LockKeys`): locked only while every one of those machines is locked. The tiers of one machine
+   (Electric Furnace I–III, Electric Ore Grinder I–III, …) otherwise repeat the same work up to three times.
 
 Machine line: "crafted in" for machines without own pairs (crafting tables), "processed in" for machines that list
 pairs. Machine and recipe-type names: plain text (colour codes stripped); recipe-type names from Slimefun's
@@ -295,7 +305,8 @@ mutated: they are copied to plain `ItemStack`s first (v4 templates are locked ob
 SF5 ≥ 5.3.0 stores item **ids** as server-side names and translates per player in its own Netty handler, which only
 rewrites container/slot packets — not our payloads or recipe-book packets [C]. The bridge therefore renders names itself:
 `ItemTranslationService.getNameForLanguage` / `renderForPacketWithItem` (≥ 5.3.3) or `renderForPacket` (5.3.0.x), with a
-fallback to the raw stack. Language = Slimefun's default language; `per-player-language: true` builds one payload variant
+fallback to the raw stack. Machine names (the machine line) take the same order: `getNameForLanguage`, then the
+rendered name of `renderForPacket`, then `getItemName()` (an id on 5.3.0+), then the id. Language = Slimefun's default language; `per-player-language: true` builds one payload variant
 per language in use (cache key = protocol + language).
 
 #### 4.3.4 Locks, research and profiles
@@ -307,7 +318,8 @@ per language in use (cache key = protocol + language).
 - `ResearchUnlockEvent` fires *before* the research is stored, may be cancelled and may be async; `/sf research reset`
   and addons calling `setResearched` fire nothing. So: register the event reflectively as a **hint** (check 6 s later),
   and poll each online player's research signature every 2 s; refresh only on change, with the per-player cooldown.
-  Permission changes are polled every 30 s over the items that have a permission node.
+  Permission changes are re-checked every 30 s per player, spread over the 2 s polls by a UUID bucket (15 buckets), so
+  a big server never re-checks every player in the same tick.
 - Build trigger: `SlimefunItemRegistryFinalizedEvent` + `build-delay-ticks` (it fires before the ore-crusher and
   smeltery recipes are added); without that event, `ServerLoadEvent` + 100 ticks. Then the registry size is compared every
   `registry-check-seconds` and a change triggers a debounced rebuild.
@@ -319,8 +331,10 @@ per language in use (cache key = protocol + language).
    building NMS item stacks off-thread is unsafe).
 2. **Ids**: native table from the server registries; for each allowed client protocol of each enabled payload target, a
    client table (§4.6) or a reason why that protocol is off.
-3. **Encode (async)**: for each (target, protocol[, language]): try detail levels 0 → 4 until the worst case fits
-   `payload.max-bytes`; result `CompiledPayload` holds every recipe body twice (open and locked) where lockable.
+3. **Encode (async)**: for each (target, protocol[, language]): try detail levels 0 → 5 until the worst case fits
+   `payload.max-bytes`; if none does, level 6 keeps every non-optional recipe and as much machine work as fits (in
+   collection order), with a WARNING in the log and in the target's status. `CompiledPayload` holds every recipe body
+   twice (open and locked) where lockable.
 4. **Swap**: a new generation replaces the old one atomically; every player is marked dirty; refreshes are spread over
    ticks (at most a few players per tick).
 5. **Per player**: `assemble(LockView)` concatenates the right variant of each recipe. The `LockView` is snapshotted on
@@ -394,7 +408,12 @@ Empty grid slot = `VarInt 1` (empty optional).
 [V]; the boundary to the older layout is believed to be 1.21.9 = 773 [I] and must be decoded per protocol), `rarity`,
 `max_stack_size`, `stored_enchantments` (with `show_in_tooltip` ≤ 769) and `tooltip_display` (≥ 770). Text is network NBT: a legacy-coded string tag when exact, otherwise the structured compound.
 
-`Detail` levels 0–4 trade ingredient lore, heads, glint and finally machine-work recipes for size (predecessor values).
+`Detail` levels 0–6 trade size for detail in this order: ingredient lore; ingredient heads and glint, result lore beyond
+12 lines and the Locked cell's hint line; the compact Locked grid (one named cell in the centre, eight plain black
+wool); the rest of the result lore (the pinned machine / locked lines always stay); heads on results; and only at
+level 6 machine work, partly. A result whose count is above its base item's own stack size (Slimefun's potion ×4) gets
+`max_stack_size` = count (else the client's `validateStrict` turns it into an empty slot); without that component the
+count is clamped.
 
 #### 4.7.2 Framing
 - `PayloadFormat.FABRIC_RECIPE_SYNC`: `VarInt groups`, per serializer: `utf serializerId`, `VarInt n`, n × (`utf recipeId`
@@ -466,14 +485,28 @@ not our own resend (e.g. `/minecraft:reload`), the sync service schedules a rebu
 follows triggers the book reset as at login.
 
 #### 4.8.3 Refresh (research, permission, rebuild; per player, `refresh-cooldown-seconds`)
+Triggers: the 2 s poll (research signature, generation, permission bucket), research hints, book resets, respawn
+(Paper retires entity tasks of a dead player: a task queued while the player is dead is never run, so the poll skips
+dead players, clears the queued flag when a task is retired and re-queues a flag older than 10 s), and the client's
+`jei:*` channel registration (`PlayerRegisterChannelEvent`, 5 ticks later on the player's thread). Order within one
+refresh: fabric-jei first; if it resent the recipe update, the REI follow-up (below) runs and every target is told
+about the book reset at once; then the other targets, which therefore re-add their entries in the same refresh.
 - **fabric-jei**: swap the current payload; if the client announced `jei:` channels, resend the last UpdateRecipes
   (F-A restarts on the payload, F-B on the update). If the client also announced REI channels, follow with the vanilla
   initial recipe book (`ServerRecipeBook.sendInitialRecipeBook`), because every UpdateRecipes makes REI drop all
-  book-derived displays [C]; our book target re-adds on the resulting reset.
+  book-derived displays [C]; the tap does not report that self-sent reset a second time. **Before the channels arrive**
+  (Fabric registers them only after it handled the login packet, so the first refresh after the profile loads can come
+  first) the new view is kept as `PENDING`: it rides on the next recipe update, the poll retries for 30 s, and the
+  channel registration retries at once, without waiting for the cooldown. What the client last *received* is tracked
+  separately from what the next update carries, so a pending view is never mistaken for a delivered one.
 - **neoforge-jei**: send recipe_content, then resend `ClientboundUpdateTagsPacket` (current server tags) — N-1 restarts
-  on tags + recipes, N-2 on the payload. Never on 769; on 770 only with `refresh-protocol-770` [C].
+  on tags + recipes, N-2 on the payload. Never on 769; on 770 only with `refresh-protocol-770` [C]. Sent unless the
+  client announced its own play channels and none is JEI's (channels other plugins announce for the client, such as
+  ViaVersion's `vv:*`, do not count); a client that registers in play is refreshed again on the registration.
 - **recipe-book**: for changed entries `RecipeBookRemove(ids)` then `RecipeBookAdd(entries)` (REI does not de-duplicate
-  by id, so re-adding without removing duplicates the entry) [C].
+  by id, so re-adding without removing duplicates the entry) [C]. After a rebuild the entries are compared by content
+  (the recipe model and placeholders of each index): an unchanged rebuild sends nothing, otherwise only the changed
+  indices and the ones the new build no longer has.
 
 #### 4.8.4 Recipe book entries (`target.book`)
 - Entries: every non-`SERVER` recipe of the set (Slimefun, machine, not craftable), shown as
@@ -481,14 +514,20 @@ follows triggers the book reset as at login.
   no crafting requirements (so the client never shows them as craftable), category `CRAFTING_MISC`, entry flags 0
   (no toast, no highlight).
 - Ids: `1_000_000 + index` of the prepared list (the server's own display ids are 0 … n); stable within a generation.
-- Per player: the variant (open/locked) as last sent per id; a click (`ServerboundPlaceRecipePacket` with our id, also
-  through ViaBackwards which maps `"%06d"` ids back) is answered with `ClientboundPlaceGhostRecipePacket` and never
-  reaches the server.
+- Per player: the variant (open/locked) as last sent per id; a click (`ServerboundPlaceRecipePacket` with our id) is
+  answered with `ClientboundPlaceGhostRecipePacket` (at most one per 100 ms per connection: the tap runs before Paper's
+  packet limiter) and never reaches the server. Clients < 768: ViaBackwards 5.12.3 maps the legacy string id back to
+  the display id (`Integer.parseInt` after stripping the namespace), but **cancels every `PLACE_GHOST_RECIPE`** for those
+  clients (a 1.21.2 recipe display has no legacy recipe id) [C, javap of `BlockItemPacketRewriter1_21_2`; seen live
+  on a 1.20.4 client]. The click is swallowed and not answered.
+- Reload / disable: the stopping service removes every entry it added from the players who stay online (the next
+  service starts with empty per-connection state and adds everything again); not done while the server shuts down.
 - Multi-choice slots: `SlotDisplay.Composite` of stacks for native clients; first choice only for clients < 768
   (ViaBackwards keeps only the first element anyway).
 - `vanilla-copies`: display-only copies of server recipes the player has not discovered (`Player#hasDiscoveredRecipe`),
   for legacy clients (< 768) and/or REI clients. Removed on `PlayerRecipeDiscoverEvent`; a 30 s poll catches
-  un-discovery.
+  un-discovery. Like the book entries, re-sent after a rebuild only where their content changed, and removed on
+  reload / disable.
 - `rei.search-copies`: for REI clients, a copy of each recipe whose result is the marker book (REI's R on a searched
   book), when markers are live.
 - Chunking: `chunk-size` entries per packet; clients < 768 get `legacy-chunk-size`, because ViaBackwards turns every
@@ -574,7 +613,12 @@ REI never uses these packets: with no REI channel registered, REI's "+" uses van
 
 - Slimefun, Bukkit recipes and NMS stack building: global region thread (= main thread on Paper).
 - Per-player work (lock snapshot, refresh, transfer apply): the player's entity scheduler.
-- Encoding, assembly, pack writing: async scheduler. Netty handlers run on the event loop and only read immutable data.
+- Encoding, assembly, pack writing: async scheduler. Netty handlers run on the event loop and only read immutable data;
+  they never call the Bukkit API (`slimefuntojei.sync` at login comes from the player's previous session, unknown =
+  allowed; the join event and every refresh set the real value on the player's thread).
+- Lifecycle: `SyncService.stop()` marks the instance stopped; an encoding still running after a reload / disable is
+  dropped (its `activate` step never runs, a queued rebuild never starts, the REI target never re-registers its
+  listener), so a stale service cannot rewrite the search pack with old settings.
 - Only Paper's region/global/async/entity schedulers are used (they exist on plain Paper ≥ 1.20.6), never the legacy
   `BukkitScheduler`, so the plugin is Folia-safe by construction. `folia-supported: true` waits for a smoke test.
 
@@ -599,6 +643,7 @@ Defaults are the shipped `src/main/resources/config.yml`. `Settings.load` clamps
 | `sources.server-recipes.vanilla` / `.plugin-recipes` | true / true | include server recipes (needed for JEI 1.21.2+) |
 | `sources.server-recipes.exclude-namespaces` | [] | recipe namespaces never sent |
 | `sources.slimefun.enabled` / `.item-recipes` / `.machine-recipes` | true | Slimefun parts |
+| `sources.slimefun.merge-machine-recipes` | true | identical work of several machines → one recipe (§4.3.2 step 6) |
 | `sources.slimefun.grid-recipe-types` | 5 core grid types | shaped 3×3 types |
 | `sources.slimefun.unsupported-entries` | true | *Not craftable* entries |
 | `sources.slimefun.display-only-input-machines` | [] | machine pairs shown as *Not craftable* |
@@ -762,9 +807,11 @@ Executes only official Mojang jars, loader jars (Fabric API, NeoForge) and the s
 JEI and REI are only read, never run. Reference jars are downloaded into `tools/harness/refs/` (git-ignored) with their
 checksums.
 1. **Client decode** per (target, client protocol): our dump decoded with the client version's real codecs — Fabric:
-   `fabric:recipe_sync` via Fabric API's payload codec on the client registries; NeoForge: type set +
-   `RecipeHolder.STREAM_CODEC` list with our numeric tables; payload fully consumed, every recipe decodes, `display()` built
-   for crafting recipes, names/lore rendered as expected, ids unique. Pass → add the protocol to `verified.yml`.
+   `fabric:recipe_sync` via Fabric API's payload codec on the client registries (26.x on the Mojang-named jars,
+   1.21.11 on the obfuscated jar renamed with Mojang's `server.txt`); NeoForge: type set + `RecipeHolder.STREAM_CODEC`
+   list with our numeric tables, through NeoForge's own `RecipeContentPayload` codec; payload fully consumed, every
+   recipe decodes, `display()` built for crafting recipes, names/lore rendered as expected, results valid stacks, ids
+   unique. Pass → add the protocol to `verified.yml`.
 2. **Via mapping**: for every step, Via's `MappingData` against both versions' real registry dumps — every item/component
    we emit maps to the same name; enchantment registry order kept. Pass → `via-steps`.
 3. **ViaBackwards book → legacy**: feed our recipe-book add packets through ViaBackwards' 1.21.2→1.21 rewriter and
@@ -773,7 +820,10 @@ checksums.
    play and configuration, book add/remove, ghost, update tags) are written by the server's own codecs exactly as
    intended.
 5. **Search index**: the server's registry loader accepts the generated pack; markers sort after vanilla; the registry
-   data packet survives Via unchanged. Pass → `datapack-formats`, `search-markers`.
+   data packet survives Via unchanged. Pass → `datapack-formats`, `search-markers`. Live dumps with markers are decoded
+   with `--pack <world>/datapacks/slimefuntojei_index`: the client enchantment registry is rebuilt from that pack in
+   the order of the dump's sidecar (`"enchantments"`, the server's registry order, which equals the client's whenever
+   markers are on for it), an explicit order file, or the server's own order.
 6. **Slimefun signatures**: every class/method of the adapter tables resolves in each reference Slimefun jar by reading
    class files with ASM (also a unit test when `-PcompatDir` is set).
 
@@ -801,9 +851,11 @@ public record Text(List<Seg> segs) { public static Text legacy(String s); public
 public record Profile(UUID id, String textures, String signature) {}
 public record Mark(String key, String model, int rarity) {}                       // key "sf:<ID>"
 public record Display(String item, int count, Text name, boolean itemName, List<Text> lore, boolean glint,
-                      String model, Profile profile, Mark mark) {
-    public static Display plain(String item, int count);
-    public Display withNote(Text note); public Display withCount(int n); public Display withMark(Mark m); }
+                      String model, Profile profile, Mark mark, int stackLimit /* base item's max stack, 0 = unknown */) {
+    public static Display plain(String item, int count); public boolean overStacked();
+    public Display withNote(Text note); public Display withCount(int n); public Display withMark(Mark m);
+    public Display withStackLimit(int limit); }
+public final class LockKeys { public static String anyOf(Collection<String> keys); public static LockView aware(LockView base); }
 public sealed interface Ingr permits Items, Named {}
 public record Items(List<String> items) implements Ingr {}
 public record Named(List<String> base, Display look) implements Ingr {}
@@ -845,7 +897,7 @@ public record Verified(Set<Integer> fabricJei, Set<Integer> neoforgeJei, Set<Int
 
 // ---- encode ----
 public enum Wire { L1_21, V26; public static Wire forProtocol(int protocol); }
-public record Detail(int level /* … */) { public static Detail of(int level); public static final int MAX_LEVEL = 4; }
+public record Detail(int level /* … */) { public static Detail of(int level); public static final int MAX_LEVEL = 6; }
 public record SearchOptions(boolean realResults) {}
 public final class CompiledPayload {
     public byte[] assemble(LockView locked); public int worstCaseSize(); public int recipes(); public int skipped();

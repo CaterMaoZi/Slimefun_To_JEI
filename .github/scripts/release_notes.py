@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Writes the GitHub release notes for one version (used by .github/workflows/release.yml).
 
 Usage: release_notes.py CHANGELOG.md <version> <notes.md to write> [<file>.sha256]

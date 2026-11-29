@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.book;
 
 import io.github.slimefuntojei.config.Settings;
@@ -16,14 +18,17 @@ import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
 /**
  * Display-only entries in the vanilla recipe book (1.21.2+ servers): every viewer-only recipe (Slimefun, machine
  * work, <i>Not craftable</i>) as a 3×3 crafting-table entry with id ≥ 1 000 000, never craftable, no toast. Sent after
- * each full book the server sends (join, reload) and re-sent per entry when the player's lock state changes (remove
- * then add: REI does not de-duplicate by id). A click is answered with the ghost recipe and never reaches the server.
+ * each full book the server sends (join, reload) and re-sent per entry when the player's lock state or the entry itself
+ * changes (remove then add: REI does not de-duplicate by id); a rebuild that changes nothing sends nothing, and the
+ * entries are removed again when the plugin is reloaded or disabled. A click is answered with the ghost recipe and
+ * never reaches the server.
  * This is also the recipe source of REI on 1.21.2+ and — through ViaBackwards, which rebuilds the old full recipe
  * list from the player's book — of JEI / REI on 1.20–1.21.1 clients of every loader.
  *
@@ -40,6 +45,8 @@ public final class RecipeBookTarget implements ClientTarget {
         int handledResets = -1;
         int generation = -1;
         boolean[] locked = new boolean[0];
+        /** What each entry on the client shows ({@code BookModel.Prepared.prints}). */
+        Object[] prints = new Object[0];
         int sentSize;
         volatile Object[] ghosts = new Object[0];
     }
@@ -157,47 +164,110 @@ public final class RecipeBookTarget implements ClientTarget {
         int gen = generation;
         if (gen < 0) return Refresh.SKIPPED;
         State st = c.state(STATE, State::new);
-        int resets = st.resets.get();                    // a reset arriving later triggers another full send
-        boolean cleared = resets != st.handledResets;
-        boolean full = force || cleared || st.generation != gen;
-        int n = pr.size();
-        boolean[] now = new boolean[n];
-        Object[] ghosts = new Object[n];
-        for (int i = 0; i < n; i++) {
-            now[i] = pr.locked()[i] != null && locks.locked(pr.lockKeys()[i]);
-            ghosts[i] = now[i] ? pr.lockedDisplay()[i] : pr.openDisplay()[i];
+        synchronized (st) {
+            int resets = st.resets.get();                // a reset arriving later triggers another full send
+            boolean cleared = resets != st.handledResets;
+            boolean full = force || cleared;
+            int n = pr.size();
+            boolean[] now = new boolean[n];
+            Object[] ghosts = new Object[n];
+            for (int i = 0; i < n; i++) {
+                now[i] = pr.locked()[i] != null && locks.locked(pr.lockKeys()[i]);
+                ghosts[i] = now[i] ? pr.lockedDisplay()[i] : pr.openDisplay()[i];
+            }
+            Plan plan = plan(full, st.generation == gen, st.sentSize, st.prints, st.locked, pr.prints(), now);
+            if (plan.empty()) {
+                st.ghosts = ghosts;                      // same entries; the ghosts belong to the new build
+                st.generation = gen;
+                st.prints = pr.prints();
+                st.locked = now;
+                st.handledResets = resets;
+                return Refresh.UNCHANGED;
+            }
+            List<Integer> remove = new ArrayList<>(plan.remove().size());
+            for (int i : plan.remove()) remove.add(BookNms.BASE_ID + i);
+            List<Object> add = new ArrayList<>(plan.add().size());
+            for (int i : plan.add()) add.add(now[i] ? pr.locked()[i] : pr.open()[i]);
+            int chunk = c.protocol() > 0 && c.protocol() < 768 ? cfg.legacyChunkSize() : cfg.chunkSize();
+            try {
+                st.ghosts = ghosts;
+                if (!remove.isEmpty()) Packets.send(p, nms.removePacket(remove));
+                for (int i = 0; i < add.size(); i += chunk) Packets.send(p, nms.addPacket(add.subList(i, Math.min(add.size(), i + chunk))));
+            } catch (ReflectiveOperationException | RuntimeException ex) {
+                log.warning("Recipe-book entries not sent to " + p.getName() + ": " + Nms.describe(ex));
+                st.generation = -1;                      // unknown client state: everything again next time
+                st.prints = new Object[0];
+                st.sentSize = Math.max(st.sentSize, n);
+                return Refresh.FAILED;
+            }
+            st.handledResets = resets;
+            st.generation = gen;
+            st.locked = now;
+            st.prints = pr.prints();
+            st.sentSize = n;
+            return Refresh.SENT;
         }
-        List<Integer> remove = new ArrayList<>();
-        List<Object> add = new ArrayList<>();
+    }
+
+    /** Entry indices to remove and to add (both ascending). */
+    record Plan(List<Integer> remove, List<Integer> add) {
+        boolean empty() {
+            return remove.isEmpty() && add.isEmpty();
+        }
+    }
+
+    /**
+     * What to send so the client shows {@code prints} / {@code locked} as entries 0 … n-1. {@code full}: the client may
+     * hold anything up to {@code sentSize} (a reset, or a forced resend): remove all of those, add everything. Else only
+     * the entries whose display or lock state changed are removed and added again (REI keeps duplicates), entries the
+     * new build no longer has are removed, and a rebuild that changed nothing sends nothing. {@code sameBuild}: the
+     * client's entries are of this build (equal prints are then assumed without comparing).
+     */
+    static Plan plan(boolean full, boolean sameBuild, int sentSize, Object[] sentPrints, boolean[] sentLocked,
+                     Object[] prints, boolean[] locked) {
+        int n = prints.length;
+        List<Integer> remove = new ArrayList<>(), add = new ArrayList<>();
         if (full) {
             // Also after a reset: entries of an earlier refresh may have been queued behind the recipe update that
-            // cleared REI (a Fabric JEI refresh in the same cycle) and arrived after it; REI keeps duplicates, so they
-            // are removed by id first. Removing ids the client does not have changes nothing.
-            for (int i = 0; i < st.sentSize; i++) remove.add(BookNms.BASE_ID + i);
-            for (int i = 0; i < n; i++) add.add(now[i] ? pr.locked()[i] : pr.open()[i]);
-        } else {
-            for (int i = 0; i < n; i++) {
-                if (i >= st.locked.length || now[i] != st.locked[i]) {
-                    remove.add(BookNms.BASE_ID + i);
-                    add.add(now[i] ? pr.locked()[i] : pr.open()[i]);
-                }
+            // cleared REI and arrived after it; REI keeps duplicates, so they are removed by id first. Removing ids
+            // the client does not have changes nothing.
+            for (int i = 0; i < sentSize; i++) remove.add(i);
+            for (int i = 0; i < n; i++) add.add(i);
+            return new Plan(remove, add);
+        }
+        for (int i = 0; i < n; i++) {
+            boolean there = i < sentSize && i < sentLocked.length;
+            boolean same = there && (sameBuild || (i < sentPrints.length && Objects.equals(sentPrints[i], prints[i])))
+                    && sentLocked[i] == locked[i];
+            if (same) continue;
+            if (there || i < sentSize) remove.add(i);
+            add.add(i);
+        }
+        for (int i = n; i < sentSize; i++) remove.add(i);
+        return new Plan(remove, add);
+    }
+
+    /** Removes every entry this target added (reload / disable while the player stays online). */
+    @Override
+    public void detach(Player p, ClientInfo c) {
+        State st = c.stateOrNull(STATE);
+        if (st == null || nms == null) return;
+        synchronized (st) {
+            int n = st.sentSize;
+            st.sentSize = 0;
+            st.generation = -1;
+            st.prints = new Object[0];
+            st.locked = new boolean[0];
+            st.ghosts = new Object[0];
+            if (n == 0) return;
+            List<Integer> ids = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) ids.add(BookNms.BASE_ID + i);
+            try {
+                Packets.send(p, nms.removePacket(ids));
+            } catch (ReflectiveOperationException | RuntimeException ex) {
+                log.fine("Recipe-book entries of " + p.getName() + " not removed: " + Nms.describe(ex));
             }
-            if (add.isEmpty()) return Refresh.UNCHANGED;
         }
-        int chunk = c.protocol() > 0 && c.protocol() < 768 ? cfg.legacyChunkSize() : cfg.chunkSize();
-        try {
-            st.ghosts = ghosts;
-            if (!remove.isEmpty()) Packets.send(p, nms.removePacket(remove));
-            for (int i = 0; i < add.size(); i += chunk) Packets.send(p, nms.addPacket(add.subList(i, Math.min(add.size(), i + chunk))));
-        } catch (ReflectiveOperationException | RuntimeException ex) {
-            log.warning("Recipe-book entries not sent to " + p.getName() + ": " + Nms.describe(ex));
-            return Refresh.FAILED;
-        }
-        st.handledResets = resets;
-        st.generation = gen;
-        st.locked = now;
-        st.sentSize = n;
-        return Refresh.SENT;
     }
 
     /** Entries currently on the client (0 = none / unknown). */

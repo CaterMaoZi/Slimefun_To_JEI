@@ -9,10 +9,12 @@ client mod beyond the recipe viewer the player already uses.
 It works with **Slimefun 4** (official and the SlimefunGuguProject Chinese edition) and **Slimefun 5**, without
 compiling against either. Without Slimefun installed, it still sends the vanilla and plugin recipes of the server to JEI.
 
-> **Status: pre-release (1.0.0 in development).** The bytes sent to Fabric JEI were read back offline by Minecraft's
-> and Fabric API's own decoders for 26.1.2, 26.2 and 26.3, and the Slimefun adapter was checked against 24 Slimefun
-> builds.
-> The plugin has **not been tested in game with modded clients yet**. Please tell us what works and what does not
+> **Status: pre-release (1.0.0 in development).** The bytes sent to JEI (Fabric and NeoForge) and REI were read back
+> offline with each client version's own Minecraft codecs (NeoForge's own payload codec for NeoForge; Fabric API's and
+> REI's framing re-implemented from their code), and the Slimefun adapter was checked against 24 Slimefun builds. On isolated test servers (Purpur 26.2 with
+> Slimefun 4 and with Slimefun 5) the plugin ran against protocol-level test clients with Fabric, NeoForge, REI, Forge
+> and vanilla brands, and their payloads were decoded with the real codecs.
+> The plugin has **not been tested with real modded game clients yet**. Please tell us what works and what does not
 > (there is an issue template for that). The [compatibility](#compatibility) section lists exactly what this version
 > does for each client.
 
@@ -44,6 +46,8 @@ version.
   of other machines are shown as shapeless crafting recipes.
 - **Machine work**: the input → output pairs of Slimefun machines (electric machines such as the Electric Ore
   Grinder, multiblocks such as the Ore Crusher, and other machines that list their recipes in the Slimefun Guide).
+  Identical work of several machines (Electric Furnace, Electric Furnace II and III, ...) is listed once and names
+  every machine; it stays locked until the player has researched any of them.
 - **Machine name on the first line**: the first line under the result's name says where the recipe is made, for
   example *Crafted in the Enhanced Crafting Table* / *需在增强型工作台中制作*. JEI and REI put every recipe into their
   built-in vanilla categories (such as Crafting) and only a client mod could add a separate "Enhanced Crafting Table"
@@ -53,9 +57,11 @@ version.
   exists. After the player unlocks the research, the real recipe appears within a few seconds, without relogging.
 - **Not craftable (不支持合成)**: an item that no machine can make (mob drops, GEO resources, ...) shows nine
   barriers named *Not craftable* / *不支持合成* and a line telling how it is obtained. Recipes larger than 3×3 (some
-  addon workbenches) are shown the same way, with an explanation.
-- **All server recipes**: vanilla recipes and recipes registered by other plugins are sent too (each can be switched
-  off).
+  addon workbenches) are shown the same way, with an explanation. An item whose own recipe type has no machine but
+  that some machine produces gets that machine recipe instead.
+- **All server recipes**: vanilla recipes (including shulker box and bundle dyeing and map cloning) and recipes
+  registered by other plugins are sent too (each source can be switched off). Recipes without fixed ingredients are
+  not sent, see the [FAQ](#some-vanilla-recipes-are-missing-from-jei).
 
 All texts come from language files. English and Simplified Chinese are included, and other languages can be added.
 
@@ -81,18 +87,26 @@ Notes:
 - Minecraft loads enchantments only when the server starts. The plugin writes the pack when it first starts (and
   again whenever the indexed Slimefun items change), so **search works after the next restart**. Admins with
   `slimefuntojei.notify` are told when a restart is needed.
-- The marker enchantments cannot be obtained or applied: they fit no item (so no anvil applies them), belong to no
-  enchantment tag (so enchanting tables, loot and villager trades never pick them) and have no effect.
+- The marker enchantments cannot be obtained in survival or applied to items: they fit no item (so no anvil applies
+  them), belong to no enchantment tag (so enchanting tables, loot and villager trades never pick them) and have no
+  effect. The creative inventory and `/give` can still hand out a marker book; it does nothing.
 - Only items that appear in at least one recipe are indexed.
-- In this version, search works for Fabric JEI on Minecraft 26.1.x–26.3, on servers running 26.1.2, 26.2 or 26.3.
-  REI also lists the books, but its "show recipes" support for them is planned.
+- Search needs a server running 26.1.2, 26.2 or 26.3. It works for JEI on Fabric and NeoForge 26.1.x–26.3 (the marker
+  books are part of the JEI payload), for REI on 1.21.2 and newer, and for JEI and REI on 1.21–1.21.1 behind
+  ViaBackwards (recipe-book copies whose result is the marker book).
+- JEI on 1.21.4–1.21.11 also lists the books and finds them by name, because those clients receive every
+  enchantment of the server, but no recipe is behind them yet: markers are only verified inside 26.x payloads.
 
 ### Vanilla recipe book
 
 Slimefun recipes, machine work and *Not craftable* entries are also added to the crafting table's recipe book, as
-**display-only** entries: they are never shown as craftable, and clicking one only shows a ghost recipe in the grid.
-No recipe is registered on the server. These entries are also where REI (1.21.2+) and JEI or REI on 1.20–1.21.1
-clients get Slimefun recipes from (see [compatibility](#compatibility)).
+**display-only** entries: they are never shown as craftable, and clicking one only shows a ghost recipe in the grid
+(on 1.21.2+ clients; see the [FAQ](#clicking-a-slimefun-entry-in-the-recipe-book-does-nothing-on-an-old-client) for
+older ones). No recipe is registered on the server. These entries are also where REI (1.21.2+) and JEI or REI on
+1.20–1.21.1 clients get Slimefun recipes from (see [compatibility](#compatibility)).
+
+REI players and clients older than 1.21.2 also get display-only copies of the vanilla recipes they have not unlocked
+yet (`targets.recipe-book.vanilla-copies`), so those viewers list every recipe, as they did before 1.21.2.
 
 ### JEI's "+" button (recipe transfer)
 
@@ -115,21 +129,23 @@ crafting table or of the player's 2×2 inventory grid.
 |---|---|---|
 | Slimefun 4, official | RC-27 (2021) to the current Dev builds | supported |
 | Slimefun 4, SlimefunGuguProject (Chinese edition) | 2021.10 to 2026.1 | supported |
-| Slimefun 5 | 5.0.1 to 5.3.3.x | supported, including the server-side item names of 5.3.x |
+| Slimefun 5 | 5.0.1 to 5.3.3.x | supported, including the server-side item names of 5.3.x (machine names on 5.3.0.x come from Slimefun's renderer) |
 | Slimefun 4 before RC-27 / Gugu before 2021.10 | | best effort (those builds only run on Minecraft 1.17 and older, which this plugin does not support) |
-| Renamed forks | | detected by their package layout; usually work |
+| Forks | | found by the plugin name `Slimefun`, or by a known Slimefun main class if the fork renamed the plugin; the class layout is then picked from the package names. Usually work |
 | No Slimefun | | works as a plain "server recipes to JEI" plugin |
 
 The plugin reaches Slimefun only through reflection. A unit test reads the class files of 24 Slimefun builds (RC-26
-to Dev 1160, Gugu 2021 to 2026.1, Slimefun 5 5.0.1 to 5.3.3.7) and checks that every class and method the plugin uses
-exists in each of them. That is a static check, not an in-game test.
+to Dev 1160, Gugu 2021 to 2026.1, Slimefun 5 5.0.1 to 5.3.3.7) and checks that every class and method the adapter
+needs exists in each of them, with the exact parameter types for the methods it looks up by signature (registry,
+permission, item-data and localization services included). That is a static check, not an in-game test. Slimefun 4
+and Slimefun 5 both ran on the test servers.
 
 ### Server
 
 | Server | This version |
 |---|---|
-| **Paper and forks (Purpur, Leaf, ...) 26.1.x, 26.2, 26.3** | Main target: everything this version does. The search index needs 26.1.2 or newer. |
-| Paper and forks 1.21.11 | Recipe book, REI, 1.20–1.21.1 clients, "+" transfer. No JEI payload yet (the 1.21.11 payload is built but not yet verified) and no search index. |
+| **Paper and forks (Purpur, Leaf, ...) 26.1.x, 26.2, 26.3** | Main target: everything this version does (run on Purpur 26.2 test servers). The search index needs 26.1.2 or newer. |
+| Paper and forks 1.21.11 | JEI payloads (Fabric and NeoForge, for the client versions of the [client table](#clients)), recipe book, REI, 1.20–1.21.1 clients, "+" transfer. No search index (its data-pack format is not verified). Not run on a 1.21.11 server yet. |
 | Paper and forks 1.21.3–1.21.10 | Should work like 1.21.11 (every feature is probed at startup). Untested. |
 | Paper 1.20.6–1.21.1 | Loads, but stays inactive with one log line. These servers still send full recipe lists; support is planned for 1.1. |
 | Spigot, CraftBukkit, Paper 1.20.4 and older, hybrid servers (Arclight, Mohist, ...) | Not supported. |
@@ -143,38 +159,50 @@ What a player gets, by client version and recipe viewer, when the server runs 26
 
 | Client | JEI on Fabric | JEI on NeoForge | JEI on Forge | REI (Fabric, NeoForge) | Vanilla |
 |---|---|---|---|---|---|
-| 26.1.x, 26.2, 26.3 | **Yes**, verified offline, with name search | planned | no Forge JEI exists | limited [1][2] | **Yes** |
-| 1.21.11 | planned [3] | planned | no Forge JEI exists | limited [1][2] | **Yes** |
-| 1.21.10 | planned [3] | planned | no Forge JEI exists | **Yes** [2] | **Yes** |
-| 1.21.5–1.21.9 | impossible [4] | planned (1.21.5, 1.21.7–1.21.9) | no Forge JEI exists | **Yes** [2] | **Yes** |
-| 1.21.4 | no Fabric JEI exists | planned (on login only) | no Forge JEI exists | limited [1][2] | **Yes** |
+| 26.1.x, 26.2, 26.3 | **Yes**, with name search | **Yes** [1], with name search | no Forge JEI exists | **Yes** [2], with name search | **Yes** |
+| 1.21.11 | **Yes** [3] | **Yes** [1] | no Forge JEI exists | **Yes** [2] | **Yes** |
+| 1.21.9–1.21.10 | not yet [4] | **Yes** [1] | no Forge JEI exists | **Yes** [2] | **Yes** |
+| 1.21.7–1.21.8 | impossible [5] | **Yes** [1] | no Forge JEI exists | **Yes** [2] | **Yes** |
+| 1.21.6 | impossible [5] | no NeoForge JEI exists | no Forge JEI exists | **Yes** [2] | **Yes** |
+| 1.21.5 | impossible [5] | **Yes**, updated at login [1] | no Forge JEI exists | **Yes** [2] | **Yes** |
+| 1.21.4 | no Fabric JEI exists | **Yes**, updated at login [1] | no Forge JEI exists | **Yes** [2] | **Yes** |
 | 1.21.2–1.21.3 | no JEI exists | no JEI exists | no JEI exists | **Yes** [2] | **Yes** |
-| 1.20–1.21.1 (through ViaBackwards) | **Yes** [5] | **Yes** [5] | **Yes** [5] | **Yes** [5] (Forge REI up to 1.20.4) | **Yes** |
+| 1.20–1.21.1 (through ViaBackwards) | **Yes** [6] | **Yes** [6] | **Yes** [6] | **Yes** [6] (Forge REI up to 1.20.4) | **Yes** |
 
-1. REI 18.0.815 (1.21.4), 21.11.816 (1.21.11) and the 26.x builds load the client's own vanilla recipes a few seconds
-   after joining and then drop the recipe-book entries the server sent, including ours. Reading REI's code shows that
-   an empty REI display sync, sent before the first recipe update, turns that fallback off. That fix is planned
-   (`targets.rei.disable-local-fallback`); in this version these REI builds may lose the Slimefun recipes shortly
-   after joining.
-2. REI on 1.21.2+ reads the player's recipe book. It shows our entries and the vanilla recipes the player has
-   unlocked. Copies of locked vanilla recipes are planned (`targets.recipe-book.vanilla-copies`).
-3. The encoder already writes the 1.21.x layout, but a client version only gets a JEI payload after the offline
-   decoder has verified the bytes for it (see [the verified list](#the-verified-list)). Fabric JEI on 1.21.10 also
-   needs JEI 26.0.0.5+ and Fabric API 0.137.0+.
-4. Fabric JEI for 1.21.5–1.21.9 (and 1.21.10 builds up to 26.0.0.4) never reads recipes from the server, and Fabric
+1. JEI on NeoForge gets `neoforge:recipe_content`. **Ingredient slots show the plain base items**: a Slimefun
+   ingredient appears as the vanilla item it is made of (the Battery recipe shows an iron ingot, glowstone dust and a
+   brick where Fabric JEI shows Zinc Ingot, Sulfate and Copper Ingot). Names, lore and the machine line are on the
+   results; a locked recipe shows nine plain black wool and a "Recipe locked" line under the result name.
+   Before configuration ends, NeoForge clients get a `minecraft:register` with the JEI channels of this server
+   (`targets.neoforge-jei.config-phase-register`), so new JEI builds wait for these recipes. New JEI builds (1.21.11
+   and newer) still print one "server does not provide recipes" line per login; the plugin tells the player once in
+   chat that it can be ignored (`hints.neoforge-sync-warning`). 1.21.4 and 1.21.5 (unless
+   `refresh-protocol-770: true`) get new data only at login: after a research the recipe opens at the next login.
+2. REI 17+ reads the player's recipe book: our entries, the vanilla recipes the player has unlocked and copies of the
+   ones not unlocked yet (`targets.recipe-book.vanilla-copies`). REI 18.0.815 (1.21.4), 21.11.816 (1.21.11) and the
+   26.x builds would load the client's own recipes a few seconds after joining and drop the recipe-book entries; an
+   empty REI display sync before the first recipe update turns that fallback off
+   (`targets.rei.disable-local-fallback`, sent to Fabric and NeoForge clients of 1.21.2–26.3). Name search in REI uses
+   recipe-book copies whose result is the marker book (`targets.rei.search-copies`).
+3. Fabric JEI on 1.21.11 reads the payload through Fabric API. It uses the 1.21.x layout, was verified offline only
+   (no 1.21.11 Fabric test client ran) and carries no marker books (see [search](#search-slimefun-items-by-name)).
+4. The encoder writes the 1.21.10 layout, but no 1.21.10 decoder has verified it yet, so Fabric JEI on 1.21.9–1.21.10
+   gets no payload in this version ([the verified list](#the-verified-list)). It would also need JEI 26.0.0.5+ and
+   Fabric API 0.137.0+.
+5. Fabric JEI for 1.21.5–1.21.8 (and 1.21.10 builds up to 26.0.0.4) never reads recipes from the server, and Fabric
    API has no recipe sync before 1.21.10. REI works on these versions.
-5. ViaBackwards rebuilds the old full recipe list for these clients from the player's recipe-book entries, so every
-   viewer on every loader sees our display-only entries. This comes from reading ViaBackwards' code. In that list a
-   slot that accepts several items shows only the first one, and every batch of new entries makes JEI or REI reload on
-   that client.
+6. ViaBackwards rebuilds the old full recipe list for these clients from the player's recipe-book entries, so every
+   viewer on every loader sees our display-only entries and the vanilla copies. This comes from reading ViaBackwards'
+   code and was seen on the test servers. In that list a slot that accepts several items shows only the first one,
+   and every batch of new entries makes JEI or REI reload on that client.
 
 JEI's "+" button:
 
 | JEI build | "+" |
 |---|---|
 | JEI 18.x and newer (Minecraft 1.20.6+) on Fabric and NeoForge | **Yes** (wherever JEI has recipes, see above) |
-| JEI 19.x on Forge 1.21.1 | planned |
-| JEI 15.x–17.x (1.20.1–1.20.4) | planned |
+| JEI 19.x on Forge 1.21.1 | **Yes** (all ten JEI channel ids are announced, as Forge 52 requires) |
+| JEI 15.x (Fabric 1.20.1), 16.x–17.x (Forge 1.20.2–1.20.4), 17.x (NeoForge 1.20.4) | **Yes** (their older channel formats; Forge 1.20.4 was run on a test server) |
 | Forge or NeoForge on 1.20.1 | impossible: JEI there only trusts Forge's login handshake, which a Bukkit server cannot perform |
 
 Things no server plugin can do:
@@ -189,8 +217,8 @@ Things no server plugin can do:
 - Install **ViaVersion** (and **ViaBackwards** for older clients) **on the backend server itself**. Via does not
   translate the contents of JEI packets, so the plugin converts item and component ids to each client's numbering
   itself, using Via's mapping data. Mapping checks were run with ViaVersion and ViaBackwards 5.12.3.
-- JEI payloads only cross the Via steps that were verified: in this version 26.1 ↔ 26.2 ↔ 26.3. A 26.3 server
-  therefore serves Fabric JEI on 26.1.x, 26.2 and 26.3.
+- JEI payloads only cross the Via steps that were verified: in this version every step between 1.21.4 and 26.3, in
+  both directions. A 26.x server therefore serves JEI on every client version of the [client table](#clients).
 - Without Via only clients of the server's own version can join, and everything works for them.
 - **BungeeCord / Velocity**: fine when Via is installed on the backend. If Via runs only on the proxy, the backend
   cannot know the real client version, so JEI payloads are switched off (a wrong id would disconnect the player). The
@@ -199,7 +227,9 @@ Things no server plugin can do:
 ### Other plugins
 
 - **Do not combine it with other plugins that send JEI recipe packets** (`fabric:recipe_sync`,
-  `neoforge:recipe_content`, for example other "JEI bridge" plugins). The client would get two conflicting lists.
+  `neoforge:recipe_content`, for example other "JEI bridge" plugins, or the JEI module of a server's own core
+  plugin). The client would get two conflicting lists. Turn the other plugin's JEI sync, recipe book and "+" handling
+  off first.
 - Geyser / Floodgate: Bedrock players get nothing (Bedrock has no JEI, and recipe-book entries they cannot craft
   would only confuse them).
 - Slimefun's Magician Talisman could roll a marker enchantment; the plugin turns that off in memory (`Items.yml` is
@@ -238,7 +268,7 @@ pack is harmless if left behind, but it only does something while the plugin run
 (typos) are reported in the console. `/slimefuntojei reload` applies changes; search-index changes take effect after
 the next restart.
 
-Keys marked *planned* are read but not used by this version yet.
+Keys marked *reserved* are read but not used by this version.
 
 ### `language`
 
@@ -257,16 +287,17 @@ Keys marked *planned* are read but not used by this version yet.
 | `sources.slimefun.enabled` | `true` | Read Slimefun at all. |
 | `sources.slimefun.item-recipes` | `true` | The recipe of every enabled, visible Slimefun item. |
 | `sources.slimefun.machine-recipes` | `true` | Input → output pairs of Slimefun machines. |
+| `sources.slimefun.merge-machine-recipes` | `true` | Identical work of several machines (e.g. the tiers of one machine) becomes one recipe naming every machine; it is locked until the player has researched any of them. |
 | `sources.slimefun.grid-recipe-types` | the 5 grid types | Recipe types sent as 3×3 shaped recipes: `slimefun:enhanced_crafting_table`, `slimefun:magic_workbench`, `slimefun:armor_forge`, `slimefun:ancient_altar`, `slimefun:multiblock`. Add the grid types of addons here. |
 | `sources.slimefun.unsupported-entries` | `true` | *Not craftable* entries for items no machine makes. |
 | `sources.slimefun.display-only-input-machines` | `[]` | Slimefun machine ids whose listed pairs are not real inputs (output from nothing); their pairs are shown as *Not craftable*. |
-| `sources.slimefun.exclude-items` | `[]` | Slimefun item ids that are never shown; `*` is a wildcard (`[DEBUG_*]`). |
+| `sources.slimefun.exclude-items` | `[]` | Slimefun item ids that are never shown; `*` is a wildcard (`[DEBUG_*]`). Also the way to hide guide or display items that an addon registers as visible Slimefun items (they show up as *Not craftable*). |
 | `sources.slimefun.exclude-addons` | `[]` | Addon plugin names whose items are never shown. |
 | `sources.slimefun.lock-unresearched` | `true` | Show *Locked* grids for recipes the player has not researched (or has no permission for). |
 | `sources.slimefun.respect-locked-item-groups` | `false` | Also lock items of locked item groups the player has not unlocked yet. |
 | `sources.slimefun.build-delay-ticks` | `40` | Build the recipe data this many ticks after Slimefun finished registering its items. |
 | `sources.slimefun.registry-check-seconds` | `30` | Rebuild when the number of Slimefun items changes (addons that register late). `0` = off. |
-| `sources.slimefun.per-player-language` | `false` | *Planned*: recipe texts in each player's Slimefun 5 language. |
+| `sources.slimefun.per-player-language` | `false` | *Reserved*: recipe texts in each player's Slimefun 5 language. |
 
 ### `targets`
 
@@ -275,22 +306,27 @@ Keys marked *planned* are read but not used by this version yet.
 | `targets.fabric-jei.enabled` | `true` | Send `fabric:recipe_sync` to JEI on Fabric. |
 | `targets.fabric-jei.brands` | `[fabric]` | Client brands that select this target (case-insensitive substring). |
 | `targets.fabric-jei.protocols` | `default` | `default` = every verified client protocol; a list (e.g. `[776, 777]`) narrows it down. A list never adds unverified protocols. |
-| `targets.neoforge-jei.*` | | *Planned*: JEI on NeoForge (`enabled`, `brands`, `protocols`, `config-phase-register`, `refresh-protocol-770`, `named-ingredients`). |
+| `targets.neoforge-jei.enabled` | `true` | Send `neoforge:recipe_content` to JEI on NeoForge (before and after every vanilla recipe update). |
+| `targets.neoforge-jei.brands` | `[neoforge]` | Client brands that select this target. |
+| `targets.neoforge-jei.protocols` | `default` | As for Fabric: `default` = every verified client protocol. |
+| `targets.neoforge-jei.config-phase-register` | `true` | Announce this server's JEI channels to NeoForge clients before configuration ends, so new JEI builds wait for the recipes. |
+| `targets.neoforge-jei.refresh-protocol-770` | `false` | Live refresh after research for 1.21.5 clients. Off by default because early JEI 21.x builds empty JEI on a refresh; those clients get new data at the next login. 1.21.4 is never refreshed live. |
+| `targets.neoforge-jei.named-ingredients` | `false` | *Reserved*: names in NeoForge ingredient slots. Not available; plain items are always sent. |
 | `targets.recipe-book.enabled` | `true` | Display-only entries in the vanilla recipe book (also the source for REI and for 1.20–1.21.1 clients). |
 | `targets.recipe-book.vanilla-clients` | `true` | Also send the entries to vanilla clients and clients with an unknown brand. |
-| `targets.recipe-book.vanilla-copies` | `auto` | *Planned*: display-only copies of vanilla recipes the player has not unlocked (`off`, `legacy`, `auto`, `all`). |
+| `targets.recipe-book.vanilla-copies` | `auto` | Display-only copies of the server recipes the player has not unlocked: `off`, `legacy` (clients older than 1.21.2), `auto` (legacy + clients that announce REI), `all`. A copy is removed when the player unlocks the real recipe. |
 | `targets.recipe-book.chunk-size` | `256` | Entries per recipe-book packet. |
 | `targets.recipe-book.legacy-chunk-size` | `2048` | Entries per packet for clients older than 1.21.2 (each packet makes JEI/REI reload there, so fewer, bigger packets are better). |
 | `targets.recipe-book.skip-bedrock` | `true` | Never send entries to Bedrock players (Geyser / Floodgate). |
-| `targets.rei.disable-local-fallback` | `true` | *Planned*: the empty REI display sync described in [compatibility](#clients), note 1. |
-| `targets.rei.search-copies` | `true` | *Planned*: recipe-book copies whose result is the search marker book, so REI's "show recipes" works on a searched book. |
+| `targets.rei.disable-local-fallback` | `true` | The empty REI display sync described in [compatibility](#clients), note 2. |
+| `targets.rei.search-copies` | `true` | Recipe-book copies whose result is the search marker book, so REI's "show recipes" works on a searched book. |
 | `targets.allow-unverified-protocols` | `false` | **Unsafe.** Also send payloads to client versions that the offline decoder has not verified. One wrong byte disconnects the player. Only for testing. |
 
 ### `payload`, `network`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `payload.max-bytes` | `1000000` | Size cap per payload (clients and proxies reject custom packets over 1 MiB; at most `1040000`). Bigger recipe sets drop details first (ingredient lore, heads, glint), then machine work. |
+| `payload.max-bytes` | `1000000` | Size cap per payload (clients and proxies reject custom packets over 1 MiB; at most `1040000`). Bigger recipe sets drop details first (ingredient lore; heads and glint on ingredients; most result lore; the Locked grid becomes one named cell plus eight plain wool; the rest of the result lore; heads on results). Only then is machine work left out, and only as much as needed: the console and `/slimefuntojei status` then show a WARNING with the numbers. |
 | `payload.refresh-cooldown-seconds` | `5` | Minimum time between two refreshes of one player (each refresh makes JEI reload on that client). |
 | `network.proxy-without-backend-via` | `block` | Behind BungeeCord / Velocity without ViaVersion on this server: `block` = no JEI payloads (recipe book still works); `allow` = treat every client as this server's version (only if every player really uses it). |
 | `network.max-via-steps` | `8` | Longest ViaVersion / ViaBackwards chain used to translate ids for one client version. |
@@ -305,7 +341,7 @@ Keys marked *planned* are read but not used by this version yet.
 | `transfer.enabled` | `true` | JEI's "+" button. |
 | `transfer.cooldown-ms` | `150` | Minimum time between two transfers of one player. |
 | `transfer.pinned-items` | `[]` | Slimefun item ids that "+" never moves (for example items another plugin keeps in a fixed slot). |
-| `hints.neoforge-sync-warning` | `true` | *Planned* (NeoForge JEI): tell players once per login that JEI's "server does not provide recipes" line can be ignored. |
+| `hints.neoforge-sync-warning` | `true` | Tell NeoForge JEI players (1.21.11+) once per login that JEI's "server does not provide recipes" line can be ignored. |
 | `debug` | `false` | Log per-player decisions. |
 
 ### Language files
@@ -334,7 +370,7 @@ and so on.
 | Permission | Default | Meaning |
 |---|---|---|
 | `slimefuntojei.admin` | op | All commands and admin notices. |
-| `slimefuntojei.command` (and `.status`, `.player`, `.reload`, `.refresh`, `.dump`) | op | The commands above. |
+| `slimefuntojei.command` (and `.status`, `.player`, `.reload`, `.refresh`, `.dump`) | op | The commands above. Each sub-command node also grants `slimefuntojei.command`, so giving a staff member only `slimefuntojei.command.status` is enough for `/slimefuntojei status`. |
 | `slimefuntojei.notify` | op | Admin notices, such as "search index updated, restart needed". |
 | `slimefuntojei.sync` | everyone | Receive recipe data (JEI payloads and recipe-book entries). Take it away to exclude a player. |
 | `slimefuntojei.transfer` | everyone | Use JEI's "+" button. |
@@ -363,12 +399,17 @@ Paper sends none of the first two. SlimeFunToJEI:
 2. **Encodes** the recipes off the main thread, once per client version in use. Each lockable recipe is encoded twice
    (open and *Locked*), so a player's payload is just the right variant of each recipe joined together. If the result
    would exceed `payload.max-bytes`, it drops details step by step.
-3. **Sends** it through a Netty handler (`slimefuntojei`, placed before Paper's `packet_handler`): the JEI payload is
-   written right before every vanilla recipe update packet. This order works for every JEI start-up behaviour found in
-   the JEI builds that were read. Recipe-book entries follow the vanilla recipe book.
+3. **Sends** it through a Netty handler (`slimefuntojei`, placed before Paper's `packet_handler`): the Fabric JEI
+   payload is written right before every vanilla recipe update packet, the NeoForge payload right before and right
+   after it. This order works for every JEI start-up behaviour found in the JEI builds that were read. Recipe-book
+   entries follow the vanilla recipe book.
 4. **Refreshes** per player: research is polled every 2 seconds (Slimefun's research event is used only as a hint,
-   because some unlocks fire no event), permissions every 30 seconds. On a change the player gets the new payload
-   followed by the last recipe update, which makes JEI reload. A cooldown (5 s) limits how often this happens.
+   because some unlocks fire no event), permissions about every 30 seconds (spread over the polls), and once more
+   when the client announces its JEI channels or the player respawns. On a change a Fabric JEI player gets the new
+   payload followed by the last recipe update, which makes JEI reload; a NeoForge JEI player gets the payload and a
+   tags packet; changed recipe-book entries are removed and added again. A cooldown (5 s) limits how often this
+   happens. If JEI has not announced its channels yet (Fabric does so a moment after login), the new data is kept,
+   retried for 30 seconds and sent the moment the channels arrive.
 
 ### Numeric ids and the verified list
 
@@ -380,8 +421,9 @@ the client lacks would disconnect it.
 
 <a id="the-verified-list"></a>
 **The verified list.** One wrong byte disconnects the player. The jar contains `compat/verified.yml`, listing the
-client versions whose payloads were read back **by Minecraft's own decoders for that version** (offline harness in
-[`tools/harness/`](tools/harness/README.md)), plus the Via steps and data-pack formats that were checked. Payloads go
+client versions whose payloads were read back **by Minecraft's own decoders for that version** (offline harnesses in
+[`tools/harness/`](tools/harness/README.md), [`harness/neoforge/`](harness/neoforge/README.md) and
+[`harness/rei/`](harness/rei/README.md)), plus the Via steps and data-pack formats that were checked. Payloads go
 only to those versions. `/slimefuntojei status` shows which versions are on. `targets.allow-unverified-protocols`
 overrides this, for testing only.
 
@@ -389,9 +431,11 @@ overrides this, for testing only.
 
 Display-only `RecipeBookAdd` entries with ids from 1,000,000 up (the server's own recipes use small ids), shown as
 crafting-table recipes with no crafting requirements. The plugin intercepts clicks on them and answers with a ghost
-recipe, so the server never sees them. When a player's lock state changes, the changed entries are removed and added
-again (REI does not de-duplicate by id). For clients older than 1.21.2, ViaBackwards turns these entries into the old
-full recipe list, which is how JEI and REI on 1.20–1.21.1 see Slimefun recipes.
+recipe (at most one per 100 ms per player), so the server never sees them. When a player's lock state or an entry
+changes, those entries are removed and added again (REI does not de-duplicate by id); a rebuild that changes nothing
+sends nothing, and `/slimefuntojei reload` or disabling the plugin removes the entries from online players. For clients
+older than 1.21.2, ViaBackwards turns these entries into the old full recipe list, which is how JEI and REI on
+1.20–1.21.1 see Slimefun recipes.
 
 ### Search index
 
@@ -399,8 +443,9 @@ full recipe list, which is how JEI and REI on 1.20–1.21.1 see Slimefun recipes
 `data/slimefuntojei/enchantment/zz_sf2jei/sf/<id>.json`: description = item name, fits no item, in no tag, weight 1,
 max level 1, no effects. The `zz_` prefix sorts the markers after every vanilla enchantment, so vanilla network ids do
 not move. The pack is written atomically, only when its content changes, only for data-pack formats in the verified
-list, and never touches other packs. In JEI payloads, each recipe whose result has a live marker gets a copy whose
-result is the marker book, made to look like the real item. Ingredients offer both the real item and the book.
+list, and never touches other packs. In JEI payloads (Fabric and NeoForge, 26.x), each recipe whose result has a live
+marker gets a copy whose result is the marker book, made to look like the real item; on Fabric, ingredients offer
+both the real item and the book. For REI the same copies are recipe-book entries.
 
 ### Recipe transfer
 
@@ -422,6 +467,10 @@ Run `/slimefuntojei player <name>` and look at the JEI line:
 Also check that the player has Fabric API (Fabric JEI reads recipes through it), that Via is installed on this server
 when the network uses a proxy, and that `/slimefuntojei status` shows the JEI target on.
 
+New JEI builds on NeoForge (1.21.11 and newer) print this line once per login even though the recipes arrive right
+after it; the plugin tells those players in chat that it can be ignored. They can switch it off with JEI's
+"Recipe Sync Warning" setting.
+
 #### Search finds nothing
 
 The index is loaded at server start: restart once after the plugin first wrote it, and after every "search index
@@ -440,7 +489,8 @@ later. Reloading plugins (`/reload`, plugin managers) is not supported either; r
 #### A player researched an item, but JEI still shows *Locked*
 
 It refreshes within a few seconds (2-second poll plus the 5-second cooldown). `/slimefuntojei refresh <player>`
-forces it. Research done by other plugins without an event is found by the poll too.
+forces it. Research done by other plugins without an event is found by the poll too. JEI on NeoForge 1.21.4 and
+1.21.5 is only updated at the next login (see [clients](#clients), note 1).
 
 #### Why does JEI file Slimefun recipes under "Crafting" instead of "Enhanced Crafting Table"?
 
@@ -449,24 +499,60 @@ machine.
 
 #### REI loses the Slimefun recipes a few seconds after joining
 
-That is REI's local-recipe fallback in 18.0.815, 21.11.816 and the 26.x builds ([clients](#clients), note 1). The
-counter-measure is planned.
+That is REI's local-recipe fallback in 18.0.815, 21.11.816 and the 26.x builds ([clients](#clients), note 2). The
+plugin switches it off with an empty REI display sync. Check that `/slimefuntojei status` shows "display sync" for
+the player's version under REI, and that no other plugin registers `roughlyenoughitems:*` channels (the status line
+warns about that: REI then ignores the recipe book).
 
-#### JEI on NeoForge shows nothing
+#### JEI on NeoForge shows vanilla items in the grid, or "Recipe locked" under the result
 
-The NeoForge target is planned and not part of this version. JEI on NeoForge 1.20–1.21.1 (through ViaBackwards)
-already works through the recipe book.
+That is how NeoForge receives recipes from a non-NeoForge server: ingredient slots can only hold plain items, so a
+Slimefun ingredient shows its vanilla base item ([clients](#clients), note 1). The result keeps its name, lore and
+machine line. A locked recipe shows nine black wool and the "Recipe locked" line. Fabric JEI shows the named items.
+
+#### Machine work is missing in Fabric JEI
+
+Large Slimefun installations can hit `payload.max-bytes`. The plugin first drops details and makes the *Locked* grid
+smaller; only if that is not enough does it leave out part of the machine work. The console and `/slimefuntojei status`
+then show "machine work cut for size" with the numbers (the recipe book always has all of it). Hide addons or items
+you do not need (`exclude-addons`, `exclude-items`), keep `merge-machine-recipes` on, or raise `payload.max-bytes` (at
+most `1040000`).
+
+#### Some vanilla recipes are missing from JEI
+
+Recipes without fixed ingredients cannot be described as a recipe list and are not sent: the `crafting_special_*`
+recipes (armour and firework dyeing, banner and book copying, map extending, repairing, decorated pots, suspicious
+stew, tipped arrows, ...), `crafting_dye` and the smithing trims. On 1.21.2+ JEI shows only what the server sends, so
+these are not in JEI on Fabric or NeoForge. Shulker box and bundle dyeing and map cloning are sent.
+
+#### An addon's guide or display items show up as *Not craftable*
+
+Some addons register guide-only items as visible Slimefun items with a recipe type that no machine has. Hide them with
+a wildcard, for example `sources.slimefun.exclude-items: ["MYADDON_GUIDE_*"]`, then `/slimefuntojei reload`.
+
+#### Slimefun 5 lists SlimeFunToJEI as an addon with 0 items
+
+Slimefun 5 lists every plugin that depends on Slimefun as an addon, and its low-level check reports such plugins as
+"built before slimefun-api was recorded". SlimeFunToJEI only reads Slimefun and registers no items, so both lines can
+be ignored.
+
+#### Clicking a Slimefun entry in the recipe book does nothing on an old client
+
+On clients older than 1.21.2 (joining through ViaBackwards) the click reaches the server, but ViaBackwards drops every
+ghost-recipe packet for those clients (a 1.21.2 recipe display has no legacy form), so the plugin does not answer. The
+entries still show the recipe; nothing else happens, and nothing is crafted.
 
 #### Old clients (1.20–1.21.1) lag or reload JEI often
 
 Every batch of recipe-book entries makes JEI/REI reload on those clients. Raise
-`targets.recipe-book.legacy-chunk-size` (fewer, bigger batches) or raise `payload.refresh-cooldown-seconds`.
+`targets.recipe-book.legacy-chunk-size` (fewer, bigger batches) or raise `payload.refresh-cooldown-seconds`. A rebuild
+that changes nothing sends them nothing.
 
 #### A player was disconnected while joining
 
 That must not happen; please open a bug report. Include `/slimefuntojei status`, `/slimefuntojei player <name>`
-(before the disconnect if possible), the client's log and `/slimefuntojei dump fabric-jei <player>`. Keep
-`targets.allow-unverified-protocols` off.
+(before the disconnect if possible), the client's log and `/slimefuntojei dump fabric-jei <player>` (or
+`neoforge-jei`). Keep `targets.allow-unverified-protocols` off.
 
 #### Can players cheat with JEI?
 
@@ -509,13 +595,18 @@ The plugin jar is `build/libs/SlimeFunToJEI-<version>.jar`. `build` also runs th
 | `-PpaperApi=<coordinate>` | Compile against another Paper API, e.g. `1.21.11-R0.1-SNAPSHOT`. |
 | `-PpaperApi=26.3.build.265-stable -PapiJvm=25` | Compile against a Java 25 API (needs JDK 25); class files stay Java 21. |
 | `-PcompatDir=<dir>` | Folder of reference Slimefun jars for the signature test (skipped when not set). |
+| `-Pwebsite=<url>` | The `website` shown by `/version` and plugin lists. CI builds use the GitHub repository they run in; without either the line is left out. |
 
 The jar is built against Paper API 1.20.6 (the lowest API it loads on) with `--release 21`. Every server internal is
 reached through reflection and feature probes, so one jar runs on every supported version. CI also compiles and tests
 against Paper API 1.21.11 and 26.3.
 
-The offline harness (`tools/harness/`) is separate from the Gradle build. It decodes dumps with the official Minecraft
-jars and Fabric API's codecs and produces the entries of `compat/verified.yml`; see [its README](tools/harness/README.md).
+The offline harnesses are separate from the Gradle build. They decode generated payloads and `/slimefuntojei dump`
+files with the official Minecraft jars and produce the entries of `compat/verified.yml`:
+[`tools/harness/`](tools/harness/README.md) (Fabric JEI 26.x and 1.21.11, Via steps, search pack),
+[`harness/neoforge/`](harness/neoforge/README.md) (NeoForge JEI with NeoForge's payload codec),
+[`harness/rei/`](harness/rei/README.md) (REI display sync and recipe-book copies) and
+[`harness/forge/`](harness/forge/README.md) (JEI "+" channels).
 
 ### Releases
 

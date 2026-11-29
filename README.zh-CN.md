@@ -8,8 +8,10 @@
 同时支持 **Slimefun 4**（官方版和 SlimefunGuguProject 汉化版）和 **Slimefun 5**，编译时不依赖任何一个版本。
 没有安装粘液科技时，插件照样把服务器的原版配方和其他插件的配方发给 JEI。
 
-> **状态：预发布（1.0.0 开发中）。** 发给 Fabric 版 JEI 的数据，已用 Minecraft 26.1.2、26.2、26.3 和 Fabric API
-> 自带的解码代码离线读回验证；粘液科技适配层已对照 24 个粘液科技版本检查过。但**还没有用装了模组的客户端在游戏里实测**。
+> **状态：预发布（1.0.0 开发中）。** 发给 JEI（Fabric、NeoForge）和 REI 的数据，都已用对应客户端版本自己的 Minecraft 解码代码离线读回验证
+> （NeoForge 用 NeoForge 自己的数据包解码器；Fabric API 和 REI 的数据格式按它们的代码重新实现）；粘液科技适配层已对照 24 个粘液科技版本检查过。
+> 在隔离测试服（Purpur 26.2，分别装 Slimefun 4 和 Slimefun 5）上，插件已接入模拟 Fabric、NeoForge、REI、Forge 和原版客户端的协议测试端运行，
+> 测试端收到的数据也用真实解码代码核对过。但**还没有用真正装了模组的游戏客户端实测**。
 > 欢迎反馈哪些组合能用、哪些不能用（仓库里有专门的 issue 模板）。[兼容性](#兼容性)一节逐项列出了本版本对各客户端的支持情况。
 
 ## 目录
@@ -36,15 +38,18 @@
 - **物品配方**：所有已启用、未隐藏且有配方的粘液科技物品。网格类机器（增强型工作台、魔法工作台、盔甲锻造台、
   古代祭坛、多方块结构）的配方保留 3×3 摆法；其他机器的配方显示为无序合成。
 - **机器加工**：粘液科技机器的“输入 → 输出”配方，包括电力机器（如电动磨矿机）、多方块机器（如矿石粉碎机），
-  以及其他在粘液科技指南里列出配方的机器。
+  以及其他在粘液科技指南里列出配方的机器。几台机器加工结果完全相同时（如电力熔炉、电力熔炉 II、电力熔炉 III），
+  只列一条配方并写出所有机器；玩家研究过其中任意一台，这条配方就会解锁。
 - **第一行显示机器名**：结果物品名称下方第一行写明在哪里制作，例如“需在增强型工作台中制作”。
   JEI 和 REI 把所有配方都放进自带的原版分类（如“合成”），只有客户端模组才能新增“增强型工作台”这样的分类页，
   所以用这一行告诉玩家该用哪台机器。
 - **未解锁**：玩家还没研究（或没有权限）的配方，合成网格里显示 9 个名为“未解锁”的黑色羊毛，不显示材料。
   结果物品照常显示，玩家仍能查到有哪些物品。玩家完成研究后，几秒内就会显示真实配方，不需要重新登录。
 - **不支持合成**：没有任何机器能做出来的物品（生物掉落、地质资源等），网格里显示 9 个名为“不支持合成”的屏障，
-  并写明获取方式。超过 3×3 的配方（部分附属的工作台）也这样显示，并附说明。
-- **服务器全部配方**：原版配方和其他插件注册的配方也会发送（可分别关闭）。
+  并写明获取方式。超过 3×3 的配方（部分附属的工作台）也这样显示，并附说明。物品自己的配方类型没有对应机器、
+  但有机器能产出它时，只显示那台机器的配方。
+- **服务器全部配方**：原版配方（包括潜影盒和收纳袋染色、地图复制）和其他插件注册的配方也会发送（可分别关闭）。
+  没有固定材料的配方不发送，见[常见问题](#jei-里缺少部分原版配方)。
 
 所有文字都来自语言文件。插件自带英文和简体中文，也可以自己添加其他语言。
 
@@ -64,17 +69,22 @@ JEI 和 REI 会为每种附魔列出一本附魔书，并且默认搜索物品�
 
 - Minecraft 只在开服时加载附魔。插件第一次启动时写出数据包（之后被索引的粘液物品有变化时会重写），
   所以**下次重启服务器后才能搜到**。需要重启时，有 `slimefuntojei.notify` 权限的管理员会收到提示。
-- 标记附魔无法获得，也无法附到物品上：它不适用于任何物品（铁砧附不上），不属于任何附魔标签
-  （附魔台、战利品和村民交易都不会出现），也没有任何效果。
+- 生存模式中无法获得标记附魔，也无法把它附到物品上：它不适用于任何物品（铁砧附不上），不属于任何附魔标签
+  （附魔台、战利品和村民交易都不会出现），也没有任何效果。创造模式物品栏和 `/give` 仍能拿到标记附魔书，但它没有任何作用。
 - 只有出现在至少一条配方里的物品才会被索引。
-- 本版本中，名称搜索适用于 Minecraft 26.1.x–26.3 的 Fabric 版 JEI，且服务器需为 26.1.2、26.2 或 26.3。
-  REI 也能列出这些附魔书，但在 REI 里查看它们的配方还在计划中。
+- 名称搜索需要服务器为 26.1.2、26.2 或 26.3。适用于 26.1.x–26.3 的 Fabric 版和 NeoForge 版 JEI（标记附魔书在 JEI 数据包里），
+  1.21.2 及以上的 REI，以及经 ViaBackwards 进服的 1.21–1.21.1 客户端上的 JEI 和 REI（以标记附魔书为结果的配方书副本）。
+- 1.21.4–1.21.11 的 JEI 也会列出这些附魔书，并能按名称搜到（这些客户端会收到服务器的全部附魔），但点开还没有配方：
+  标记附魔只在 26.x 的数据包里验证过。
 
 ### 原版配方书
 
 粘液科技配方、机器加工和“不支持合成”条目也会加进工作台的配方书，作为**只读条目**：它们永远不会显示为可合成，
-点击后只会在合成网格里显示虚影。服务器上不会注册任何配方。REI（1.21.2 及以上）以及 1.20–1.21.1 客户端上的
-JEI / REI 也是从这些条目里拿到粘液科技配方的（见[兼容性](#兼容性)）。
+点击后只会在合成网格里显示虚影（1.21.2 及以上的客户端；更早的客户端见[常见问题](#旧版客户端点击配方书里的粘液科技条目没有反应)）。
+服务器上不会注册任何配方。REI（1.21.2 及以上）以及 1.20–1.21.1 客户端上的 JEI / REI 也是从这些条目里拿到粘液科技配方的（见[兼容性](#兼容性)）。
+
+使用 REI 的玩家和 1.21.2 以下的客户端，还会收到他们尚未解锁的原版配方的只读副本（`targets.recipe-book.vanilla-copies`），
+这样这些配方查看模组能像 1.21.2 之前那样列出全部配方。
 
 ### JEI 的“+”按钮（配方转移）
 
@@ -94,20 +104,21 @@ JEI 只有在认为服务器装了 JEI 时才启用“+”按钮。SlimeFunToJEI
 |---|---|---|
 | Slimefun 4 官方版 | RC-27（2021）到当前 Dev 构建 | 支持 |
 | Slimefun 4 SlimefunGuguProject 汉化版 | 2021.10 到 2026.1 | 支持 |
-| Slimefun 5 | 5.0.1 到 5.3.3.x | 支持，包括 5.3.x 的服务端物品名称 |
+| Slimefun 5 | 5.0.1 到 5.3.3.x | 支持，包括 5.3.x 的服务端物品名称（5.3.0.x 的机器名取自粘液科技自己的渲染结果） |
 | RC-27 之前的 Slimefun 4 / 2021.10 之前的汉化版 | | 尽量兼容（这些版本只能跑在 Minecraft 1.17 及以下，本插件本来就不支持那些服务端） |
-| 改名的分支 | | 按包结构识别，通常可用 |
+| 分支版本 | | 按插件名 `Slimefun` 查找；分支改了插件名时，按已知的粘液科技主类查找，再按包名判断类结构。通常可用 |
 | 未安装粘液科技 | | 作为普通的“服务器配方 → JEI”插件工作 |
 
 插件只通过反射访问粘液科技。单元测试会读取 24 个粘液科技版本的 class 文件（RC-26 到 Dev 1160、
-汉化版 2021 到 2026.1、Slimefun 5 的 5.0.1 到 5.3.3.7），检查插件用到的每个类和方法都存在。这是静态检查，不是游戏内实测。
+汉化版 2021 到 2026.1、Slimefun 5 的 5.0.1 到 5.3.3.7），检查适配层需要的每个类和方法都存在；按签名查找的方法还会核对参数类型
+（包括注册表、权限、物品数据和本地化服务）。这是静态检查，不是游戏内实测。Slimefun 4 和 Slimefun 5 都已在测试服上运行过。
 
 ### 服务端
 
 | 服务端 | 本版本 |
 |---|---|
-| **Paper 及其分支（Purpur、Leaf 等）26.1.x、26.2、26.3** | 主要目标，本版本的全部功能都可用。名称搜索需要 26.1.2 及以上。 |
-| Paper 及其分支 1.21.11 | 配方书、REI、1.20–1.21.1 客户端、“+”转移。暂无 JEI 数据包（1.21.11 的数据包已能生成，但还没通过验证），也没有名称搜索。 |
+| **Paper 及其分支（Purpur、Leaf 等）26.1.x、26.2、26.3** | 主要目标，本版本的全部功能都可用（已在 Purpur 26.2 测试服上运行）。名称搜索需要 26.1.2 及以上。 |
+| Paper 及其分支 1.21.11 | JEI 数据包（Fabric 和 NeoForge，客户端版本见[客户端](#客户端)表）、配方书、REI、1.20–1.21.1 客户端、“+”转移。没有名称搜索（数据包格式未验证）。尚未在 1.21.11 服务端上运行过。 |
 | Paper 及其分支 1.21.3–1.21.10 | 应与 1.21.11 相同（启动时会逐项探测功能），未测试。 |
 | Paper 1.20.6–1.21.1 | 能加载，但只输出一行说明日志，不启用任何功能。这些版本仍发送完整配方表，计划在 1.1 支持。 |
 | Spigot、CraftBukkit、Paper 1.20.4 及更早、混合端（Arclight、Mohist 等） | 不支持。 |
@@ -121,26 +132,36 @@ JEI 只有在认为服务器装了 JEI 时才启用“+”按钮。SlimeFunToJEI
 
 | 客户端 | Fabric 版 JEI | NeoForge 版 JEI | Forge 版 JEI | REI（Fabric、NeoForge） | 原版 |
 |---|---|---|---|---|---|
-| 26.1.x、26.2、26.3 | **可用**，已离线验证，含名称搜索 | 计划中 | 不存在 Forge 版 JEI | 受限 [1][2] | **可用** |
-| 1.21.11 | 计划中 [3] | 计划中 | 不存在 Forge 版 JEI | 受限 [1][2] | **可用** |
-| 1.21.10 | 计划中 [3] | 计划中 | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
-| 1.21.5–1.21.9 | 无法实现 [4] | 计划中（1.21.5、1.21.7–1.21.9） | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
-| 1.21.4 | 不存在 Fabric 版 JEI | 计划中（仅登录时） | 不存在 Forge 版 JEI | 受限 [1][2] | **可用** |
+| 26.1.x、26.2、26.3 | **可用**，含名称搜索 | **可用** [1]，含名称搜索 | 不存在 Forge 版 JEI | **可用** [2]，含名称搜索 | **可用** |
+| 1.21.11 | **可用** [3] | **可用** [1] | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
+| 1.21.9–1.21.10 | 暂不支持 [4] | **可用** [1] | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
+| 1.21.7–1.21.8 | 无法实现 [5] | **可用** [1] | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
+| 1.21.6 | 无法实现 [5] | 不存在 NeoForge 版 JEI | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
+| 1.21.5 | 无法实现 [5] | **可用**，登录时更新 [1] | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
+| 1.21.4 | 不存在 Fabric 版 JEI | **可用**，登录时更新 [1] | 不存在 Forge 版 JEI | **可用** [2] | **可用** |
 | 1.21.2–1.21.3 | 不存在 JEI | 不存在 JEI | 不存在 JEI | **可用** [2] | **可用** |
-| 1.20–1.21.1（经 ViaBackwards） | **可用** [5] | **可用** [5] | **可用** [5] | **可用** [5]（Forge 版 REI 只到 1.20.4） | **可用** |
+| 1.20–1.21.1（经 ViaBackwards） | **可用** [6] | **可用** [6] | **可用** [6] | **可用** [6]（Forge 版 REI 只到 1.20.4） | **可用** |
 
-1. REI 18.0.815（1.21.4）、21.11.816（1.21.11）和 26.x 各版本，会在玩家进服几秒后加载客户端自带的原版配方，
-   随后丢掉服务器发来的配方书条目，其中也包括本插件的条目。阅读 REI 代码发现，在第一次配方更新之前发一个空的 REI
-   显示同步包，就能关掉这个兜底。这个修复在计划中（`targets.rei.disable-local-fallback`）；本版本中，这些 REI
-   版本可能在进服后不久丢失粘液科技配方。
-2. 1.21.2 及以上的 REI 读取玩家的配方书，会显示本插件的条目和玩家已解锁的原版配方。未解锁原版配方的只读副本在计划中
-   （`targets.recipe-book.vanilla-copies`）。
-3. 编码器已经能写出 1.21.x 格式，但某个客户端版本必须先通过离线解码验证，才会收到 JEI 数据包（见[验证清单](#验证清单)）。
-   1.21.10 的 Fabric 版 JEI 还需要 JEI 26.0.0.5+ 和 Fabric API 0.137.0+。
-4. 1.21.5–1.21.9 的 Fabric 版 JEI（以及 1.21.10 中 26.0.0.4 及以前的构建）根本不读取服务器配方，
+1. NeoForge 版 JEI 收到的是 `neoforge:recipe_content`。**材料格只显示原版底材物品**：粘液科技材料显示为它所基于的原版物品
+   （例如电池配方在 Fabric 版 JEI 里显示锌锭、硫酸盐、铜锭，在 NeoForge 版 JEI 里显示铁锭、荧石粉、砖）。
+   名称、说明文字和机器行显示在结果物品上；未解锁的配方显示 9 个普通黑色羊毛，结果名称下方写明“配方未解锁”。
+   配置阶段结束前，NeoForge 客户端会收到一个列出本服 JEI 通道的 `minecraft:register`（`targets.neoforge-jei.config-phase-register`），
+   新版 JEI 因此会等待这些配方。新版 JEI（1.21.11 及以上）每次登录仍会在聊天栏打印一行“服务器未提供配方”，
+   插件会在聊天栏告诉玩家一次这行可以忽略（`hints.neoforge-sync-warning`）。1.21.4 和 1.21.5（除非设置 `refresh-protocol-770: true`）
+   只在登录时收到新数据：完成研究后，下次登录才会显示解锁的配方。
+2. 1.21.2 及以上的 REI 读取玩家的配方书：本插件的条目、玩家已解锁的原版配方，以及尚未解锁的原版配方的副本
+   （`targets.recipe-book.vanilla-copies`）。REI 18.0.815（1.21.4）、21.11.816（1.21.11）和 26.x 各版本原本会在进服几秒后加载客户端自带的配方，
+   丢掉服务器发来的配方书条目；插件在第一次配方更新之前发一个空的 REI 显示同步包，关掉这个兜底
+   （`targets.rei.disable-local-fallback`，发给 1.21.2–26.3 的 Fabric 和 NeoForge 客户端）。REI 的名称搜索使用以标记附魔书为结果的配方书副本
+   （`targets.rei.search-copies`）。
+3. 1.21.11 的 Fabric 版 JEI 通过 Fabric API 读取数据包。数据包使用 1.21.x 格式，只做过离线验证（没有运行过 1.21.11 的 Fabric 测试端），
+   也不含标记附魔书（见[按名称搜索](#按名称搜索粘液科技物品)）。
+4. 编码器能写出 1.21.10 格式，但还没有 1.21.10 的解码器验证过，所以本版本不向 1.21.9–1.21.10 的 Fabric 版 JEI 发送数据包
+   （见[验证清单](#验证清单)）。它还需要 JEI 26.0.0.5+ 和 Fabric API 0.137.0+。
+5. 1.21.5–1.21.8 的 Fabric 版 JEI（以及 1.21.10 中 26.0.0.4 及以前的构建）根本不读取服务器配方，
    而 Fabric API 在 1.21.10 之前也没有配方同步。这些版本可以用 REI。
-5. ViaBackwards 会根据玩家的配方书条目，为这些客户端重建旧版完整配方表，所以各加载器上的配方查看模组都能看到本插件的只读条目。
-   这一点来自阅读 ViaBackwards 的代码。在重建的配方表里，可放多种物品的格子只显示第一种；每发一批新条目，
+6. ViaBackwards 会根据玩家的配方书条目，为这些客户端重建旧版完整配方表，所以各加载器上的配方查看模组都能看到本插件的只读条目和原版配方副本。
+   这一点来自阅读 ViaBackwards 的代码，测试服上也观察到了。在重建的配方表里，可放多种物品的格子只显示第一种；每发一批新条目，
    这些客户端上的 JEI 或 REI 都会重新加载一次。
 
 JEI 的“+”按钮：
@@ -148,8 +169,8 @@ JEI 的“+”按钮：
 | JEI 版本 | “+” |
 |---|---|
 | Fabric、NeoForge 上的 JEI 18.x 及以上（Minecraft 1.20.6+） | **可用**（只要 JEI 有配方，见上表） |
-| Forge 1.21.1 上的 JEI 19.x | 计划中 |
-| JEI 15.x–17.x（1.20.1–1.20.4） | 计划中 |
+| Forge 1.21.1 上的 JEI 19.x | **可用**（按 Forge 52 的要求声明全部 10 个 JEI 通道） |
+| JEI 15.x（Fabric 1.20.1）、16.x–17.x（Forge 1.20.2–1.20.4）、17.x（NeoForge 1.20.4） | **可用**（使用它们的旧版通道格式；Forge 1.20.4 已在测试服上运行） |
 | 1.20.1 的 Forge 或 NeoForge | 无法实现：那里的 JEI 只认 Forge 的登录握手，Bukkit 服务器做不到 |
 
 任何服务器插件都做不到的事：
@@ -163,15 +184,15 @@ JEI 的“+”按钮：
 
 - 请把 **ViaVersion**（旧版客户端还需要 **ViaBackwards**）**装在子服本身**。Via 不翻译 JEI 数据包的内容，
   所以插件借助 Via 的映射数据，自己把物品和数据组件的编号换成各客户端版本的编号。映射检查使用的是 ViaVersion 和 ViaBackwards 5.12.3。
-- JEI 数据包只经过已验证的 Via 转换步骤，本版本为 26.1 ↔ 26.2 ↔ 26.3。因此 26.3 服务器可以为 26.1.x、26.2、26.3 的 Fabric 版 JEI 提供配方。
+- JEI 数据包只经过已验证的 Via 转换步骤，本版本为 1.21.4 到 26.3 之间的每一步（双向）。因此 26.x 服务器可以为[客户端](#客户端)表里的所有版本提供 JEI 配方。
 - 不装 Via 时只有与服务器同版本的客户端能进服，这些玩家的所有功能都正常。
 - **BungeeCord / Velocity**：子服装了 Via 就没问题。如果 Via 只装在代理端，子服无法知道玩家真实的客户端版本，
   JEI 数据包会被关闭（编号错一个，玩家就会断线），配方书照常工作。见 `network.proxy-without-backend-via`。
 
 ### 与其他插件同时使用
 
-- **不要和其他发送 JEI 配方数据包的插件一起用**（`fabric:recipe_sync`、`neoforge:recipe_content`，例如其他“JEI 桥接”插件），
-  客户端会收到两份互相冲突的配方表。
+- **不要和其他发送 JEI 配方数据包的插件一起用**（`fabric:recipe_sync`、`neoforge:recipe_content`，例如其他“JEI 桥接”插件，
+  或服务器自家核心插件里的 JEI 模块），客户端会收到两份互相冲突的配方表。请先关掉另一个插件的 JEI 同步、配方书和“+”处理。
 - Geyser / Floodgate：基岩版玩家不会收到任何内容（基岩版没有 JEI，做不出来的配方书条目只会让人困惑）。
 - 粘液科技的魔法护身符可能抽到标记附魔，插件会在内存中禁止这种情况（不修改 `Items.yml`）。其他从整个附魔注册表里随机抽附魔的插件，
   也可能抽到标记附魔（没有任何效果）。介意的话请关闭 `search-index`。
@@ -202,7 +223,7 @@ JEI 的“+”按钮：
 配置文件是 `plugins/SlimeFunToJEI/config.yml`。每个键都有安全的默认值，删掉某个键就会恢复默认。
 无法识别的键（拼写错误）会在控制台提示。`/slimefuntojei reload` 使修改生效；搜索索引相关的修改要到下次重启才生效。
 
-标为“计划中”的键会被读取，但本版本还没有用到。
+标为“预留”的键会被读取，但本版本不使用。
 
 ### `language`
 
@@ -221,16 +242,17 @@ JEI 的“+”按钮：
 | `sources.slimefun.enabled` | `true` | 是否读取粘液科技。 |
 | `sources.slimefun.item-recipes` | `true` | 所有已启用、未隐藏的粘液科技物品的配方。 |
 | `sources.slimefun.machine-recipes` | `true` | 粘液科技机器的“输入 → 输出”配方。 |
+| `sources.slimefun.merge-machine-recipes` | `true` | 几台机器（例如同一机器的不同等级）加工结果完全相同时，合并为一条写出所有机器的配方；玩家研究过其中任意一台即解锁。 |
 | `sources.slimefun.grid-recipe-types` | 5 种网格类型 | 以 3×3 有序配方发送的配方类型：`slimefun:enhanced_crafting_table`、`slimefun:magic_workbench`、`slimefun:armor_forge`、`slimefun:ancient_altar`、`slimefun:multiblock`。附属的网格类配方类型也加在这里。 |
 | `sources.slimefun.unsupported-entries` | `true` | 为没有机器能制作的物品显示“不支持合成”条目。 |
 | `sources.slimefun.display-only-input-machines` | `[]` | 机器 ID 列表。这些机器列出的配方没有真实输入（凭空产出），显示为“不支持合成”。 |
-| `sources.slimefun.exclude-items` | `[]` | 永不显示的粘液科技物品 ID，可用 `*` 通配（如 `[DEBUG_*]`）。 |
+| `sources.slimefun.exclude-items` | `[]` | 永不显示的粘液科技物品 ID，可用 `*` 通配（如 `[DEBUG_*]`）。附属把指南用的展示物品注册成可见粘液物品时（会显示为“不支持合成”），也用它隐藏。 |
 | `sources.slimefun.exclude-addons` | `[]` | 附属插件名列表，这些附属的物品永不显示。 |
 | `sources.slimefun.lock-unresearched` | `true` | 玩家未研究（或没有权限）的配方显示“未解锁”网格。 |
 | `sources.slimefun.respect-locked-item-groups` | `false` | 玩家尚未解锁的锁定物品组里的物品也一并锁定。 |
 | `sources.slimefun.build-delay-ticks` | `40` | 粘液科技注册完物品后，等待多少 tick 再生成配方数据。 |
 | `sources.slimefun.registry-check-seconds` | `30` | 粘液科技物品数量变化时（附属晚注册）重新生成。`0` = 关闭。 |
-| `sources.slimefun.per-player-language` | `false` | **计划中**：按每个玩家的 Slimefun 5 语言显示配方文字。 |
+| `sources.slimefun.per-player-language` | `false` | **预留**：按每个玩家的 Slimefun 5 语言显示配方文字。 |
 
 ### `targets`
 
@@ -239,22 +261,27 @@ JEI 的“+”按钮：
 | `targets.fabric-jei.enabled` | `true` | 向 Fabric 版 JEI 发送 `fabric:recipe_sync`。 |
 | `targets.fabric-jei.brands` | `[fabric]` | 选中此目标的客户端标识（brand，不区分大小写，包含即匹配）。 |
 | `targets.fabric-jei.protocols` | `default` | `default` = 所有已验证的客户端协议号；填列表（如 `[776, 777]`）可缩小范围，但不会加入未验证的协议号。 |
-| `targets.neoforge-jei.*` | | **计划中**：NeoForge 版 JEI（`enabled`、`brands`、`protocols`、`config-phase-register`、`refresh-protocol-770`、`named-ingredients`）。 |
+| `targets.neoforge-jei.enabled` | `true` | 向 NeoForge 版 JEI 发送 `neoforge:recipe_content`（每个原版配方更新包的前后各一次）。 |
+| `targets.neoforge-jei.brands` | `[neoforge]` | 选中此目标的客户端标识。 |
+| `targets.neoforge-jei.protocols` | `default` | 与 Fabric 相同：`default` = 所有已验证的客户端协议号。 |
+| `targets.neoforge-jei.config-phase-register` | `true` | 在配置阶段结束前向 NeoForge 客户端声明本服的 JEI 通道，让新版 JEI 等待配方。 |
+| `targets.neoforge-jei.refresh-protocol-770` | `false` | 研究后实时刷新 1.21.5 客户端。默认关闭，因为早期 JEI 21.x 刷新时会清空 JEI；这些客户端在下次登录时收到新数据。1.21.4 从不实时刷新。 |
+| `targets.neoforge-jei.named-ingredients` | `false` | **预留**：在 NeoForge 材料格里显示名称。目前不可用，始终发送普通物品。 |
 | `targets.recipe-book.enabled` | `true` | 原版配方书里的只读条目（也是 REI 和 1.20–1.21.1 客户端的配方来源）。 |
 | `targets.recipe-book.vanilla-clients` | `true` | 也向原版客户端和标识未知的客户端发送条目。 |
-| `targets.recipe-book.vanilla-copies` | `auto` | **计划中**：玩家未解锁的原版配方的只读副本（`off`、`legacy`、`auto`、`all`）。 |
+| `targets.recipe-book.vanilla-copies` | `auto` | 玩家未解锁的服务器配方的只读副本：`off`、`legacy`（1.21.2 以下客户端）、`auto`（legacy + 声明了 REI 的客户端）、`all`。玩家解锁真实配方后，对应副本会被移除。 |
 | `targets.recipe-book.chunk-size` | `256` | 每个配方书数据包的条目数。 |
 | `targets.recipe-book.legacy-chunk-size` | `2048` | 1.21.2 以下客户端每个数据包的条目数（这些客户端每收到一个包，JEI/REI 就重载一次，所以包要少而大）。 |
 | `targets.recipe-book.skip-bedrock` | `true` | 不向基岩版玩家（Geyser / Floodgate）发送条目。 |
-| `targets.rei.disable-local-fallback` | `true` | **计划中**：[客户端](#客户端)注 1 里说的空 REI 显示同步包。 |
-| `targets.rei.search-copies` | `true` | **计划中**：以搜索标记书为结果的配方书副本，让 REI 对搜到的附魔书也能“查看配方”。 |
+| `targets.rei.disable-local-fallback` | `true` | [客户端](#客户端)注 2 里说的空 REI 显示同步包。 |
+| `targets.rei.search-copies` | `true` | 以搜索标记书为结果的配方书副本，让 REI 对搜到的附魔书也能“查看配方”。 |
 | `targets.allow-unverified-protocols` | `false` | **不安全**。也向未通过离线解码验证的客户端版本发送数据包。错一个字节玩家就会断线，仅供测试。 |
 
 ### `payload`、`network`
 
 | 键 | 默认值 | 说明 |
 |---|---|---|
-| `payload.max-bytes` | `1000000` | 单个数据包的大小上限（客户端和代理端会拒绝超过 1 MiB 的自定义数据包；最大 `1040000`）。配方多到超限时，先省略细节（材料说明文字、头颅、附魔光效），再省略机器加工配方。 |
+| `payload.max-bytes` | `1000000` | 单个数据包的大小上限（客户端和代理端会拒绝超过 1 MiB 的自定义数据包；最大 `1040000`）。配方多到超限时，先逐级省略细节（材料说明文字；材料的头颅和附魔光效；大部分结果说明文字；“未解锁”网格改为 1 个带名称的格子加 8 个普通羊毛；其余结果说明文字；结果的头颅），最后才省略机器加工配方，而且只省略放不下的部分；这时控制台和 `/slimefuntojei status` 会显示带具体数量的警告。 |
 | `payload.refresh-cooldown-seconds` | `5` | 同一玩家两次刷新的最短间隔（每次刷新都会让该客户端的 JEI 重载）。 |
 | `network.proxy-without-backend-via` | `block` | 在 BungeeCord / Velocity 后面且本服没装 ViaVersion 时：`block` = 不发 JEI 数据包（配方书照常）；`allow` = 把所有客户端都当作本服版本（只有所有玩家确实用这个版本时才可设置）。 |
 | `network.max-via-steps` | `8` | 为一个客户端版本换算编号时，最多经过几步 ViaVersion / ViaBackwards 转换。 |
@@ -269,7 +296,7 @@ JEI 的“+”按钮：
 | `transfer.enabled` | `true` | JEI 的“+”按钮。 |
 | `transfer.cooldown-ms` | `150` | 同一玩家两次转移的最短间隔。 |
 | `transfer.pinned-items` | `[]` | “+”永不移动的粘液科技物品 ID（例如被其他插件固定在某个格子里的物品）。 |
-| `hints.neoforge-sync-warning` | `true` | **计划中**（NeoForge 版 JEI）：每次登录告诉玩家一次，JEI 那条“服务器未提供配方”的提示可以忽略。 |
+| `hints.neoforge-sync-warning` | `true` | 每次登录告诉 NeoForge 版 JEI（1.21.11+）玩家一次，JEI 那条“服务器未提供配方”的提示可以忽略。 |
 | `debug` | `false` | 记录每个玩家的判定过程。 |
 
 ### 语言文件
@@ -297,7 +324,7 @@ JEI 的“+”按钮：
 | 权限 | 默认 | 说明 |
 |---|---|---|
 | `slimefuntojei.admin` | OP | 所有命令和管理员提示。 |
-| `slimefuntojei.command`（及 `.status`、`.player`、`.reload`、`.refresh`、`.dump`） | OP | 上表中的命令。 |
+| `slimefuntojei.command`（及 `.status`、`.player`、`.reload`、`.refresh`、`.dump`） | OP | 上表中的命令。每个子命令权限都自带 `slimefuntojei.command`，所以只给管理员 `slimefuntojei.command.status` 就能使用 `/slimefuntojei status`。 |
 | `slimefuntojei.notify` | OP | 管理员提示，例如“搜索索引已更新，需要重启”。 |
 | `slimefuntojei.sync` | 所有人 | 接收配方数据（JEI 数据包和配方书条目）。去掉此权限即可排除某个玩家。 |
 | `slimefuntojei.transfer` | 所有人 | 使用 JEI 的“+”按钮。 |
@@ -322,10 +349,12 @@ Paper 不发送前两种。SlimeFunToJEI 的做法：
    在自己的数据包处理器里按玩家翻译名称，而这个处理器不管本插件的数据包，所以适配层自己渲染这些名称。
 2. **编码**：在异步线程里，为每个在用的客户端版本编码一次。每条可锁定的配方编码两份（正常和“未解锁”），
    每个玩家的数据包只是把每条配方的对应版本拼起来。如果超过 `payload.max-bytes`，就逐级省略细节。
-3. **发送**：通过 Netty 处理器（`slimefuntojei`，位于 Paper 的 `packet_handler` 之前），在每个原版配方更新包之前写入 JEI 数据包。
-   已阅读代码的各个 JEI 构建启动方式不同，这个顺序对它们都适用。配方书条目紧跟在原版配方书之后发送。
+3. **发送**：通过 Netty 处理器（`slimefuntojei`，位于 Paper 的 `packet_handler` 之前），在每个原版配方更新包之前写入 Fabric 版 JEI 数据包，
+   NeoForge 版数据包则在它的前后各写一次。已阅读代码的各个 JEI 构建启动方式不同，这个顺序对它们都适用。配方书条目紧跟在原版配方书之后发送。
 4. **刷新**：每 2 秒检查一次每个玩家的研究进度（粘液科技的研究事件只当作提示，因为有些解锁方式不触发事件），
-   每 30 秒检查一次权限。有变化时，玩家先收到新的数据包，再收到一次配方更新包，让 JEI 重新加载。冷却时间（5 秒）限制刷新频率。
+   大约每 30 秒检查一次权限（分散到各次检查里），客户端声明 JEI 通道或玩家重生时再检查一次。有变化时，Fabric 版 JEI 玩家先收到新的数据包，
+   再收到一次配方更新包，让 JEI 重新加载；NeoForge 版 JEI 玩家收到数据包和一个标签包；变化的配方书条目先移除再重新添加。
+   冷却时间（5 秒）限制刷新频率。如果 JEI 还没声明通道（Fabric 会在登录后稍晚一点才声明），新数据会先保留，30 秒内反复重试，通道一到立刻发送。
 
 ### 数字编号与验证清单
 
@@ -335,22 +364,24 @@ JEI 数据包里是物品和数据组件的数字编号，而 **ViaVersion 不�
 
 <a id="验证清单"></a>
 **验证清单。** 错一个字节玩家就会断线。jar 里的 `compat/verified.yml` 列出了哪些客户端版本的数据包已**用该版本 Minecraft 自己的解码代码**读回通过
-（离线工具在 [`tools/harness/`](tools/harness/README.md)），以及已检查过的 Via 转换步骤和数据包格式。
+（离线工具在 [`tools/harness/`](tools/harness/README.md)、[`harness/neoforge/`](harness/neoforge/README.md) 和 [`harness/rei/`](harness/rei/README.md)），
+以及已检查过的 Via 转换步骤和数据包格式。
 数据包只发给这些版本。`/slimefuntojei status` 会显示哪些版本已开启。`targets.allow-unverified-protocols` 可以绕过清单，仅供测试。
 
 ### 配方书条目
 
 只读的 `RecipeBookAdd` 条目，ID 从 1,000,000 开始（服务器自己的配方 ID 很小），显示为不需要任何材料条件的工作台配方。
-玩家点击这些条目时，插件拦截请求，回复一个虚影配方，服务器根本收不到。玩家的锁定状态变化时，先移除再重新添加变化的条目
-（REI 不按 ID 去重）。对 1.21.2 以下的客户端，ViaBackwards 把这些条目转换成旧版完整配方表，1.20–1.21.1 的 JEI 和 REI 就是这样看到粘液科技配方的。
+玩家点击这些条目时，插件拦截请求，回复一个虚影配方（每个玩家每 100 毫秒最多一次），服务器根本收不到。玩家的锁定状态或条目本身变化时，
+先移除再重新添加这些条目（REI 不按 ID 去重）；重建后内容没变就什么都不发；执行 `/slimefuntojei reload` 或停用插件时，会从在线玩家那里移除这些条目。
+对 1.21.2 以下的客户端，ViaBackwards 把这些条目转换成旧版完整配方表，1.20–1.21.1 的 JEI 和 REI 就是这样看到粘液科技配方的。
 
 ### 搜索索引
 
 `<主世界>/datapacks/slimefuntojei_index/` 中每个被索引的粘液物品对应一个附魔，位于
 `data/slimefuntojei/enchantment/zz_sf2jei/sf/<id>.json`：描述 = 物品名，不适用于任何物品，不属于任何标签，权重 1，最高 1 级，没有效果。
 `zz_` 前缀让标记附魔排在所有原版附魔之后，原版附魔的网络编号不会变。数据包以原子方式写入，只在内容变化时写，
-只针对验证清单里的数据包格式，并且不会碰其他数据包。在 JEI 数据包里，结果物品有标记附魔的配方会多一份以标记书为结果的副本，
-外观与真实物品相同；材料格同时接受真实物品和标记书。
+只针对验证清单里的数据包格式，并且不会碰其他数据包。在 JEI 数据包（Fabric 和 NeoForge，26.x）里，结果物品有标记附魔的配方会多一份以标记书为结果的副本，
+外观与真实物品相同；在 Fabric 上，材料格同时接受真实物品和标记书。REI 收到的是同样的副本，形式是配方书条目。
 
 ### 配方转移
 
@@ -369,6 +400,9 @@ JEI 数据包里是物品和数据组件的数字编号，而 **ViaVersion 不�
 
 还要确认玩家装了 Fabric API（Fabric 版 JEI 通过它读取配方）；群组服务器要在子服上装 Via；`/slimefuntojei status` 里 JEI 目标为开启状态。
 
+NeoForge 上的新版 JEI（1.21.11 及以上）即使紧接着就收到了配方，每次登录也会打印一次这行提示；插件会在聊天栏告诉这些玩家可以忽略。
+玩家也可以在 JEI 设置里关闭“Recipe Sync Warning”。
+
 #### 搜不到物品
 
 索引在开服时加载：插件第一次写出索引后，以及每次收到“搜索索引已更新”提示后，都要重启一次。`/slimefuntojei status` 会显示搜索索引的状态
@@ -384,6 +418,7 @@ JEI 数据包里是物品和数据组件的数字编号，而 **ViaVersion 不�
 #### 玩家已经研究了，JEI 里还是“未解锁”
 
 几秒内会刷新（每 2 秒检查一次，加上 5 秒冷却）。`/slimefuntojei refresh <玩家>` 可以强制刷新。其他插件不触发事件的解锁也会被定时检查发现。
+1.21.4 和 1.21.5 的 NeoForge 版 JEI 要到下次登录才会更新（见[客户端](#客户端)注 1）。
 
 #### 为什么 JEI 把粘液科技配方放在“合成”分类，而不是“增强型工作台”？
 
@@ -391,21 +426,51 @@ JEI 数据包里是物品和数据组件的数字编号，而 **ViaVersion 不�
 
 #### REI 进服几秒后粘液科技配方消失了
 
-这是 REI 18.0.815、21.11.816 和 26.x 各版本的本地配方兜底造成的（见[客户端](#客户端)注 1），应对措施在计划中。
+这是 REI 18.0.815、21.11.816 和 26.x 各版本的本地配方兜底造成的（见[客户端](#客户端)注 2）。插件会发一个空的 REI 显示同步包关掉它。
+请确认 `/slimefuntojei status` 的 REI 一行里，该玩家的版本带有“display sync”，并且没有其他插件注册 `roughlyenoughitems:*` 通道
+（状态行会对此给出警告：这时 REI 会忽略配方书）。
 
-#### NeoForge 版 JEI 什么都不显示
+#### NeoForge 版 JEI 的网格里显示原版物品，或结果下方写着“配方未解锁”
 
-NeoForge 版 JEI 的支持在计划中，本版本还没有。经 ViaBackwards 进服的 NeoForge 1.20–1.21.1 客户端已经可以通过配方书看到配方。
+这是 NeoForge 从非 NeoForge 服务器接收配方的方式决定的：材料格只能放普通物品，所以粘液科技材料显示为它的原版底材（见[客户端](#客户端)注 1）。
+结果物品仍保留名称、说明文字和机器行。未解锁的配方显示 9 个黑色羊毛和“配方未解锁”一行。Fabric 版 JEI 会显示带名称的物品。
+
+#### Fabric 版 JEI 里缺少机器加工配方
+
+粘液科技内容很多时，可能达到 `payload.max-bytes`。插件会先省略细节、缩小“未解锁”网格，仍放不下时才省略部分机器加工配方。
+这时控制台和 `/slimefuntojei status` 会显示“machine work cut for size”以及具体数量（配方书里始终有全部配方）。
+可以隐藏用不到的附属或物品（`exclude-addons`、`exclude-items`），保持 `merge-machine-recipes` 开启，或调大 `payload.max-bytes`（最大 `1040000`）。
+
+#### JEI 里缺少部分原版配方
+
+没有固定材料的配方无法写成配方表，不会发送：`crafting_special_*` 配方（盔甲和烟花染色、旗帜和书本复制、地图扩展、修复、饰纹陶罐、
+迷之炖菜、药箭等）、`crafting_dye` 和锻造纹饰。1.21.2 起 JEI 只显示服务器发来的配方，所以 Fabric 和 NeoForge 版 JEI 里没有这些。
+潜影盒和收纳袋染色、地图复制会发送。
+
+#### 附属的指南物品或展示物品显示为“不支持合成”
+
+有些附属把只用于指南展示的物品注册成可见的粘液科技物品，配方类型又没有对应机器。用通配符隐藏即可，
+例如 `sources.slimefun.exclude-items: ["MYADDON_GUIDE_*"]`，然后执行 `/slimefuntojei reload`。
+
+#### Slimefun 5 把 SlimeFunToJEI 列为附属，物品数为 0
+
+Slimefun 5 会把所有依赖粘液科技的插件都列为附属，它的底层检查也会把这类插件报告为“built before slimefun-api was recorded”。
+SlimeFunToJEI 只读取粘液科技，不注册任何物品，这两条信息都可以忽略。
+
+#### 旧版客户端点击配方书里的粘液科技条目没有反应
+
+1.21.2 以下的客户端（经 ViaBackwards 进服）点击时，请求能到达服务器，但 ViaBackwards 会丢掉发给这些客户端的所有虚影配方包
+（1.21.2 的配方显示格式没有旧版写法），所以插件不回复。条目照样显示配方，只是点击后没有其他反应，也不会合成任何东西。
 
 #### 旧版客户端（1.20–1.21.1）卡顿，或 JEI 频繁重载
 
 这些客户端每收到一批配方书条目，JEI/REI 就会重载一次。调大 `targets.recipe-book.legacy-chunk-size`（批次更少、更大），
-或调大 `payload.refresh-cooldown-seconds`。
+或调大 `payload.refresh-cooldown-seconds`。重建后内容没变时不会向它们发送任何条目。
 
 #### 玩家进服时被断开连接
 
 这不应该发生，请提交 bug 报告。附上 `/slimefuntojei status`、`/slimefuntojei player <玩家>`（尽量在断线前执行）、
-客户端日志以及 `/slimefuntojei dump fabric-jei <玩家>` 的结果。请保持 `targets.allow-unverified-protocols` 关闭。
+客户端日志以及 `/slimefuntojei dump fabric-jei <玩家>`（或 `neoforge-jei`）的结果。请保持 `targets.allow-unverified-protocols` 关闭。
 
 #### 玩家能用 JEI 作弊吗？
 
@@ -445,12 +510,15 @@ public void onTransfer(RecipeTransferEvent event) {
 | `-PpaperApi=<坐标>` | 针对其他 Paper API 编译，例如 `1.21.11-R0.1-SNAPSHOT`。 |
 | `-PpaperApi=26.3.build.265-stable -PapiJvm=25` | 针对 Java 25 的 API 编译（需要 JDK 25），生成的 class 仍是 Java 21。 |
 | `-PcompatDir=<目录>` | 存放粘液科技参考 jar 的目录，用于签名检查测试（不设置时跳过）。 |
+| `-Pwebsite=<网址>` | `/version` 和插件列表里显示的 `website`。CI 构建自动使用所在的 GitHub 仓库地址；两者都没有时不写这一行。 |
 
 jar 以 Paper API 1.20.6（能加载的最低版本）和 `--release 21` 构建。服务端内部全部通过反射和功能探测访问，
 所以同一个 jar 能在所有受支持的版本上运行。CI 还会针对 Paper API 1.21.11 和 26.3 编译并测试。
 
-离线验证工具（`tools/harness/`）不属于 Gradle 构建。它用官方 Minecraft jar 和 Fabric API 的解码代码读回导出的数据，`compat/verified.yml` 的条目就是由它得出的，
-见[它的说明](tools/harness/README.md)（英文）。
+离线验证工具不属于 Gradle 构建。它们用官方 Minecraft jar 读回生成的数据和 `/slimefuntojei dump` 导出的文件，`compat/verified.yml` 的条目就是由它们得出的：
+[`tools/harness/`](tools/harness/README.md)（26.x 和 1.21.11 的 Fabric 版 JEI、Via 转换步骤、搜索数据包）、
+[`harness/neoforge/`](harness/neoforge/README.md)（用 NeoForge 自己的解码器检查 NeoForge 版 JEI）、
+[`harness/rei/`](harness/rei/README.md)（REI 显示同步包和配方书副本）、[`harness/forge/`](harness/forge/README.md)（JEI“+”通道），说明均为英文。
 
 ### 发布
 

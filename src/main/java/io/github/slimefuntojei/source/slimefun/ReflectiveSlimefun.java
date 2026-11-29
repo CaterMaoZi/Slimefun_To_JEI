@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.source.slimefun;
 
 import io.github.slimefuntojei.config.Settings;
@@ -338,17 +340,39 @@ public final class ReflectiveSlimefun implements SlimefunBridge {
         }
     }
 
-    /** Plain display name of an item (Slimefun 5.3+ stores ids as names: rendered through the translation service). */
+    /**
+     * Plain display name of an item. Slimefun 5.3+ keeps ids where names used to be ({@code getItemName()} returns e.g.
+     * {@code ENHANCED_CRAFTING_TABLE}), so the translation service is asked first: {@code getNameForLanguage} (5.3.3+),
+     * else the rendered name of {@code renderForPacket} (5.3.0+); {@code getItemName()} last, then the id.
+     */
     private String nameOf(Object sf, String id) {
-        try {
-            if (translation != null && nameForLanguage != null) {
-                Object n = nameForLanguage.invoke(translation, language, id);
-                if (n != null && !n.toString().isBlank()) return Text.stripLegacy(n.toString());
+        return pickName(() -> translation != null && nameForLanguage != null ? nameForLanguage.invoke(translation, language, id) : null,
+                () -> {
+                    if (translation == null || renderById == null || renderedName == null || id == null || id.startsWith("_")) return null;
+                    Object d = renderById.invoke(translation, id, language, fallbackMode, false);
+                    return d == null ? null : renderedName.get(d);
+                },
+                () -> getItemName.invoke(sf), id);
+    }
+
+    /** One source of a name (may throw; null = none). */
+    @FunctionalInterface
+    interface NameSource {
+        Object get() throws ReflectiveOperationException;
+    }
+
+    /** The first non-blank name of the sources in order (legacy codes removed), else {@code id}. */
+    static String pickName(NameSource forLanguage, NameSource rendered, NameSource itemName, String id) {
+        for (NameSource s : new NameSource[]{forLanguage, rendered, itemName}) {
+            try {
+                Object n = s == null ? null : s.get();
+                if (n != null && !n.toString().isBlank()) {
+                    String plain = Text.stripLegacy(n.toString());
+                    if (!plain.isBlank()) return plain;
+                }
+            } catch (ReflectiveOperationException | RuntimeException ex) {
+                // next source
             }
-            Object n = getItemName.invoke(sf);
-            if (n != null && !n.toString().isBlank()) return Text.stripLegacy(n.toString());
-        } catch (ReflectiveOperationException | RuntimeException ex) {
-            // id below
         }
         return id;
     }
@@ -545,14 +569,14 @@ public final class ReflectiveSlimefun implements SlimefunBridge {
     @Override
     public LockView beforeProfile() {
         Map<String, Boolean> memo = new HashMap<>();
-        return key -> memo.computeIfAbsent(key, k -> {
+        return io.github.slimefuntojei.model.LockKeys.aware(key -> memo.computeIfAbsent(key, k -> {
             Object sf = itemOfLockKey(k);
             try {
                 return sf != null && researchOf(sf) != null;
             } catch (ReflectiveOperationException | RuntimeException ex) {
                 return false;
             }
-        });
+        }));
     }
 
     @Override
@@ -592,7 +616,7 @@ public final class ReflectiveSlimefun implements SlimefunBridge {
         @Override
         public LockView locks(Player p) {
             Map<String, Boolean> memo = new HashMap<>();
-            return key -> memo.computeIfAbsent(key, k -> locked(p, k));
+            return io.github.slimefuntojei.model.LockKeys.aware(key -> memo.computeIfAbsent(key, k -> locked(p, k)));
         }
 
         private boolean locked(Player p, String key) {

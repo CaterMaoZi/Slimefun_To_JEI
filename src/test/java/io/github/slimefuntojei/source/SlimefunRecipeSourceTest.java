@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.source;
 
 import io.github.slimefuntojei.config.Settings;
@@ -173,6 +175,54 @@ class SlimefunRecipeSourceTest {
         assertEquals(Items.of("minecraft:stick"), table.cells().get(1));
         assertEquals("Crafted in the Enhanced Crafting Table", table.note().plain());
         assertEquals(2, stats.stats().get("machine"));
+    }
+
+    @Test
+    void identicalWorkOfSeveralMachinesIsOneRecipe() throws Exception {
+        Display ore = Display.plain("minecraft:iron_ore", 1), ingot = Display.plain("minecraft:iron_ingot", 1);
+        Display sand = Display.plain("minecraft:sand", 1), glass = Display.plain("minecraft:glass", 1);
+        List<SfMachineRecipe> machines = List.of(
+                new SfMachineRecipe("ELECTRIC_FURNACE", "Electric Furnace", "Slimefun", List.of(ore), List.of(ingot), SfMachineRecipe.Kind.CONTAINER, true),
+                new SfMachineRecipe("ELECTRIC_FURNACE", "Electric Furnace", "Slimefun", List.of(sand), List.of(glass), SfMachineRecipe.Kind.CONTAINER, true),
+                new SfMachineRecipe("ELECTRIC_FURNACE_2", "Electric Furnace II", "Slimefun", List.of(ore), List.of(ingot), SfMachineRecipe.Kind.CONTAINER, true),
+                new SfMachineRecipe("ELECTRIC_FURNACE_3", "Electric Furnace III", "Slimefun", List.of(ore), List.of(ingot), SfMachineRecipe.Kind.CONTAINER, true),
+                new SfMachineRecipe("ELECTRIC_FURNACE_3", "Electric Furnace III", "Slimefun", List.of(ore), List.of(ingot), SfMachineRecipe.Kind.CONTAINER, true));
+        Collector stats = new Collector();
+        List<Recipe> out = run(cfg(""), List.of(), machines, stats);
+        assertEquals(2, out.size(), "ore -> ingot once for all three tiers, sand -> glass once");
+        Shapeless ingotWork = (Shapeless) out.get(0);
+        assertEquals("slimefuntojei:sfm/electric_furnace/0", ingotWork.id());
+        assertEquals("Processed in the Electric Furnace / Electric Furnace II / Electric Furnace III", ingotWork.note().plain());
+        assertEquals("sf:ELECTRIC_FURNACE|sf:ELECTRIC_FURNACE_2|sf:ELECTRIC_FURNACE_3", ingotWork.lockKey());
+        assertEquals("sf:ELECTRIC_FURNACE", out.get(1).lockKey(), "one machine: its own key");
+        assertEquals(2, stats.stats().get("machine"));
+        assertEquals(2, stats.stats().get("machine_merged"));
+        // locked only while every one of the machines is locked
+        io.github.slimefuntojei.model.LockView tier2Unlocked = io.github.slimefuntojei.model.LockKeys.aware(k -> !k.equals("sf:ELECTRIC_FURNACE_2"));
+        assertTrue(!tier2Unlocked.locked(ingotWork.lockKey()));
+        assertTrue(tier2Unlocked.locked(out.get(1).lockKey()));
+        assertTrue(io.github.slimefuntojei.model.LockKeys.aware(k -> true).locked(ingotWork.lockKey()));
+        // switched off: one recipe per machine
+        List<Recipe> separate = run(cfg("sources:\n  slimefun:\n    merge-machine-recipes: false\n"), List.of(), machines, new Collector());
+        assertEquals(4, separate.size(), "the exact duplicate of one machine is still listed once");
+    }
+
+    @Test
+    void noNotCraftableEntryForWhatAMachineMakes() throws Exception {
+        List<SfItemView> items = List.of(
+                new SfItemView("FUEL", "Addon", sf("FUEL", "minecraft:paper", 1), "addon:refinery_output", "Refinery", null, null,
+                        false, List.of()),
+                new SfItemView("SALT", "Slimefun", sf("SALT", "minecraft:sugar", 1), "slimefun:geo_miner", "GEO Miner", null, null,
+                        false, List.of()));
+        List<SfMachineRecipe> machines = List.of(new SfMachineRecipe("REFINERY", "Refinery", "Addon",
+                List.of(Display.plain("minecraft:coal", 1)), List.of(sf("FUEL", "minecraft:paper", 1)), SfMachineRecipe.Kind.CONTAINER, true));
+        Collector stats = new Collector();
+        List<Recipe> out = run(cfg(""), items, machines, stats);
+        assertEquals(List.of("slimefuntojei:sfu/salt", "slimefuntojei:sfm/refinery/0"), out.stream().map(Recipe::id).toList(),
+                "FUEL has the machine recipe only, SALT stays not craftable");
+        assertEquals(1, stats.stats().get("unsupported_made_by_machine"));
+        List<Recipe> excluded = run(cfg("sources:\n  slimefun:\n    exclude-items: ['SAL*']\n"), items, machines, new Collector());
+        assertEquals(List.of("slimefuntojei:sfm/refinery/0"), excluded.stream().map(Recipe::id).toList(), "exclude-items wildcard");
     }
 
     @Test

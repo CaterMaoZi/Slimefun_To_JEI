@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.rei;
 
 import java.util.Arrays;
@@ -8,8 +10,9 @@ import java.util.Arrays;
  * {@link #LOCKED} (the <i>Locked</i> grid variant).
  *
  * <p>REI does not de-duplicate recipe-book displays by id and a {@code replace} add does not clear anything there, so an
- * entry that changes is always removed before it is added again. After a full recipe-book reset or a rebuild
- * ({@code fullResend}) every entry sent before is removed by id and the wanted list is added: after a reset the client
+ * entry that changes is always removed before it is added again; after a rebuild only entries whose content changed are
+ * re-sent. After a full recipe-book reset ({@code fullResend}) every entry sent before is removed by id and the wanted
+ * list is added: after a reset the client
  * normally has none of them (REI reloaded on the recipe update before it; removing unknown ids does nothing), but a reset
  * that was still queued in the connection while the previous plan was computed lets entries of that plan arrive after
  * it, and the remove takes those out again.
@@ -34,6 +37,14 @@ final class CopyPlan {
     }
 
     static Plan plan(byte[] sent, byte[] want, boolean fullResend) {
+        return plan(sent, want, fullResend, null);
+    }
+
+    /**
+     * {@code changed} (may be null): entries whose content differs from what was sent under the same index (a rebuild);
+     * they are removed and added again even when their state is the same.
+     */
+    static Plan plan(byte[] sent, byte[] want, boolean fullResend, boolean[] changed) {
         byte[] s = sent == null ? new byte[0] : sent;
         int n = Math.max(s.length, want.length);
         int[] remove = new int[n], add = new int[n];
@@ -41,7 +52,8 @@ final class CopyPlan {
         for (int i = 0; i < n; i++) {
             byte was = i < s.length ? s[i] : NONE;
             byte now = i < want.length ? want[i] : NONE;
-            if (!fullResend && was == now) continue;
+            boolean differs = changed != null && i < changed.length && changed[i];
+            if (!fullResend && was == now && !(differs && was != NONE)) continue;
             if (was != NONE) remove[nr++] = i;
             if (now != NONE) add[na++] = i;
         }

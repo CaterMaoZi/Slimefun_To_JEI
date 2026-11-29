@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package harness;
 
 import io.github.slimefuntojei.model.Recipe;

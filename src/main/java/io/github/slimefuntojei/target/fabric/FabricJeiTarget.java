@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.fabric;
 
 import io.github.slimefuntojei.config.Settings;
@@ -28,20 +30,28 @@ import java.util.logging.Logger;
  * JEI on Fabric (1.21.10+ with Fabric API's recipe sync): {@code fabric:recipe_sync} written immediately before every
  * {@code ClientboundUpdateRecipesPacket}. That satisfies every JEI Fabric start model: F-A starts on the payload,
  * F-B1/F-B2 on the next recipe update and F-B2 only counts a sync received since the previous update. A refresh swaps
- * the payload and, when JEI announced its channels, resends the last recipe update. Payloads go only to verified
- * (protocol) pairs; ids are per client protocol (server registry or Via mapping).
+ * the payload and, when JEI announced its channels, resends the last recipe update. Before that (Fabric registers the
+ * channels only after it handled the login packet) the new view is kept as {@link Refresh#PENDING}: it goes with the
+ * next recipe update, and the sync service refreshes again when the {@code jei:*} channels arrive. Payloads go only to
+ * verified (protocol) pairs; ids are per client protocol (server registry or Via mapping).
  */
 public final class FabricJeiTarget implements ClientTarget {
 
     public static final String ID = "fabric-jei";
     static final String STATE = "fabric-jei";
 
-    /** A built payload for one client protocol. */
-    record Built(CompiledPayload compiled, byte[] loginBytes, String idSource, String markers) {
+    /**
+     * A built payload for one client protocol. {@code enchantments}: the client's enchantment registry keys in id order
+     * when the payload uses search markers (for dumps), else empty.
+     */
+    record Built(CompiledPayload compiled, byte[] loginBytes, String idSource, String markers, List<String> enchantments) {
     }
 
-    private static final class State {
+    static final class State {
+        /** What the next recipe update carries. */
         volatile byte[] bytes;
+        /** What the client last received (written with a recipe update). */
+        volatile byte[] delivered;
         volatile long sentAt;
     }
 
@@ -141,7 +151,7 @@ public final class FabricJeiTarget implements ClientTarget {
                     CompiledPayload c = PayloadFormat.FABRIC_RECIPE_SYNC.compileWithin(g.set, ids, search, g.placeholders,
                             false, settings.payload().maxBytes());
                     byte[] login = c.assemble(g.login);
-                    out.put(proto, new Built(c, login, ids.source(), markers));
+                    out.put(proto, new Built(c, login, ids.source(), markers, "on".equals(markers) ? g.enchantments : List.of()));
                     String line = String.format(Locale.ROOT,
                             "fabric-jei protocol %d (%s): %d recipes %s, detail %d, %d bytes for a new player (max %d), %d skipped, markers %s (%d results)",
                             proto, ids.source(), c.recipes(), c.counts(), c.detail().level(), login.length, c.worstCaseSize(),
@@ -150,6 +160,11 @@ public final class FabricJeiTarget implements ClientTarget {
                     log.info(line);
                     if (c.skipped() > 0) log.info("fabric-jei protocol " + proto + " first skipped: "
                             + c.problems().subList(0, Math.min(5, c.problems().size())));
+                    String cut = PayloadNotes.machineWorkCut(ID, proto, c);
+                    if (cut != null) {
+                        g.line(cut);
+                        log.warning(cut);
+                    }
                 } catch (RuntimeException | LinkageError ex) {
                     off.put(proto, ex.toString());
                 }
@@ -180,7 +195,9 @@ public final class FabricJeiTarget implements ClientTarget {
         status = active.isEmpty()
                 ? (allowedProtocols().isEmpty() ? "on, but no verified client protocol in this build (compat/verified.yml)"
                 : "on, no payload built: " + unavailable)
-                : "on: protocols " + active.keySet() + (unavailable.isEmpty() ? "" : ", unavailable " + unavailable.keySet());
+                : "on: protocols " + active.keySet() + (unavailable.isEmpty() ? "" : ", unavailable " + unavailable.keySet())
+                + PayloadNotes.machineWorkStatus(active.entrySet().stream()
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> e.getValue().compiled())));
     }
 
     // ------------------------------------------------------------------ netty
@@ -191,14 +208,11 @@ public final class FabricJeiTarget implements ClientTarget {
         Built b = active.get(c.protocol());
         if (b == null) return List.of();
         State st = c.state(STATE, State::new);
-        byte[] bytes = st.bytes;
-        if (bytes == null) {
-            bytes = b.loginBytes();
-            st.bytes = bytes;
-        }
+        byte[] bytes = forRecipeUpdate(st, b.loginBytes());
         try {
             return List.of(ServerShape.get().customPayload(PayloadFormat.FABRIC_RECIPE_SYNC.channel(), bytes));
         } catch (ReflectiveOperationException ex) {
+            st.delivered = null;
             return List.of();
         }
     }
@@ -216,9 +230,8 @@ public final class FabricJeiTarget implements ClientTarget {
             return Refresh.FAILED;
         }
         State st = c.state(STATE, State::new);
-        if (!force && Arrays.equals(bytes, st.bytes)) return Refresh.UNCHANGED;
-        st.bytes = bytes;
-        if (!force && !jeiPresent(p)) return Refresh.STORED;
+        Refresh d = decide(st, bytes, force, jeiPresent(p));
+        if (d != Refresh.SENT) return d;
         st.sentAt = System.currentTimeMillis();
         boolean ok = c.resendRecipes(() -> {
             try {
@@ -227,8 +240,35 @@ public final class FabricJeiTarget implements ClientTarget {
                 return null;
             }
         });
+        if (ok) st.delivered = bytes;                      // the resend writes st.bytes (this view, or a newer one)
         if (ok && settings.debug()) log.info("fabric-jei refresh for " + p.getName() + " (" + bytes.length + " bytes)");
         return ok ? Refresh.SENT : Refresh.FAILED;
+    }
+
+    /** The bytes the recipe update being written carries (the stored view, else the login view); now delivered. */
+    static byte[] forRecipeUpdate(State st, byte[] login) {
+        byte[] bytes = st.bytes;
+        if (bytes == null) {
+            bytes = login;
+            st.bytes = bytes;
+        }
+        st.delivered = bytes;
+        return bytes;
+    }
+
+    /**
+     * What a refresh to {@code bytes} does: UNCHANGED when the client already received exactly these bytes; else they
+     * become what the next recipe update carries, and the refresh is SENT now (a recipe update is resent) or, while JEI
+     * has not announced its channels, PENDING (the sync service tries again; a recipe update meanwhile carries them).
+     */
+    static Refresh decide(State st, byte[] bytes, boolean force, boolean jeiPresent) {
+        if (!force && Arrays.equals(bytes, st.delivered)) {
+            st.bytes = bytes;
+            return Refresh.UNCHANGED;
+        }
+        st.bytes = bytes;
+        if (!force && !jeiPresent) return Refresh.PENDING;
+        return Refresh.SENT;
     }
 
     /** JEI announced its play channels (Fabric registers receivers about one round trip after login). */
@@ -242,10 +282,10 @@ public final class FabricJeiTarget implements ClientTarget {
         return false;
     }
 
-    /** Bytes last given to this client (null = none). */
+    /** Size of the payload this client last received (0 = none). */
     public int sentBytes(ClientInfo c) {
         State st = c.stateOrNull(STATE);
-        return st == null || st.bytes == null ? 0 : st.bytes.length;
+        return st == null || st.delivered == null ? 0 : st.delivered.length;
     }
 
     @Override
@@ -265,6 +305,12 @@ public final class FabricJeiTarget implements ClientTarget {
         meta.put("counts", b.compiled().counts());
         meta.put("markers", b.markers());
         meta.put("markedResults", b.compiled().markedResults());
+        meta.put("machineWork", b.compiled().optionalKept() + "/" + b.compiled().optionalTotal());
+        if (!b.enchantments().isEmpty()) {
+            // decode with: tools/harness/client/run.sh … --pack <world>/datapacks/slimefuntojei_index <this .bin>
+            meta.put("markerPack", "<world>/datapacks/slimefuntojei_index");
+            meta.put("enchantments", b.enchantments());
+        }
         return new Dump(PayloadFormat.FABRIC_RECIPE_SYNC.channel(), bytes, meta);
     }
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.rei;
 
 import io.github.slimefuntojei.model.Cooking;
@@ -49,10 +51,11 @@ public final class ReiBook {
      * One entry: {@code openEntry} / {@code lockedEntry} are {@code ClientboundRecipeBookAddPacket.Entry} objects with id
      * {@code baseId + index} ({@code lockedEntry} null when it never locks); the displays answer clicks (ghost recipe).
      * {@code recipeKey}: the server recipe a vanilla copy stands for. {@code minProtocol}: oldest client that shows it
-     * (stonecutting / smithing: REI 26.1+, protocol 775; ViaBackwards drops both).
+     * (stonecutting / smithing: REI 26.1+, protocol 775; ViaBackwards drops both). {@code print}: what the entry shows
+     * (value-comparable), so a rebuild that changes nothing re-sends nothing.
      */
     public record Copy(Kind kind, String recipeId, String recipeKey, String lockKey, int minProtocol, Object openEntry,
-                       Object openDisplay, Object lockedEntry, Object lockedDisplay) {
+                       Object openDisplay, Object lockedEntry, Object lockedDisplay, Object print) {
     }
 
     /** One build's entries plus what could not be converted. */
@@ -114,7 +117,7 @@ public final class ReiBook {
                 if (!markers.containsKey(marker)) continue;
                 try {
                     if (lockedCell == null && r.lockKey() != null) lockedCell = slot(ph.locked());
-                    out.add(searchCopy(r, marker, lockedCell, baseId + out.size()));
+                    out.add(searchCopy(r, marker, lockedCell, ph.locked(), baseId + out.size()));
                     nSearch++;
                 } catch (Exception ex) {
                     skipped++;
@@ -187,10 +190,10 @@ public final class ReiBook {
                 min = STONECUTTER_SMITHING_PROTOCOL;
             }
         }
-        return new Copy(Kind.VANILLA, r.id(), r.id(), null, min, nms.entry(id, display, cat), display, null, null);
+        return new Copy(Kind.VANILLA, r.id(), r.id(), null, min, nms.entry(id, display, cat), display, null, null, r);
     }
 
-    private Copy searchCopy(Recipe r, String marker, Object lockedCell, int id) throws Exception {
+    private Copy searchCopy(Recipe r, String marker, Object lockedCell, Object lockedPrint, int id) throws Exception {
         Display res = r.result().withNote(r.note());                 // machine line first, like the book entry
         Object book = bookMemo.containsKey(res) ? bookMemo.get(res) : stacks.markerBook(res, marker);
         bookMemo.put(res, book);
@@ -212,7 +215,8 @@ public final class ReiBook {
             locked = nms.shaped(3, 3, Collections.nCopies(9, lockedCell), result, Station.CRAFTING_TABLE);
             lockedEntry = nms.entry(id, locked, cat);
         }
-        return new Copy(Kind.SEARCH, r.id(), null, r.lockKey(), 0, nms.entry(id, open, cat), open, lockedEntry, locked);
+        return new Copy(Kind.SEARCH, r.id(), null, r.lockKey(), 0, nms.entry(id, open, cat), open, lockedEntry, locked,
+                r.lockKey() == null ? List.of(Kind.SEARCH, r, marker) : List.of(Kind.SEARCH, r, marker, lockedPrint));
     }
 
     private static Category craftingCategory(int c) {

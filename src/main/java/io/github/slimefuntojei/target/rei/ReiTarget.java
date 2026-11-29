@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.rei;
 
 import io.github.slimefuntojei.config.Settings;
@@ -56,7 +58,8 @@ import java.util.logging.Logger;
  *   <li><b>search copies</b> ({@code targets.rei.search-copies}): recipes whose result is the search marker book, so
  *   "show recipes" works on a book found by the item's name.</li>
  *   <li>after another target restarted the client's viewer with a recipe update (Fabric JEI refresh), REI has dropped
- *   every recipe-book display: the player's vanilla book is sent again, which resets the book entries of every target.</li>
+ *   every recipe-book display: the player's vanilla book is sent again, which resets the book entries of every target;
+ *   the sync service does this before the recipe-book targets refresh, so they add their entries in the same refresh.</li>
  * </ol>
  * No {@code roughlyenoughitems:*} channel is ever registered (REI would then ignore the recipe book); REI's "+" uses the
  * vanilla place-recipe packet: real recipes are filled by the server, our entries answered with a ghost recipe.
@@ -77,6 +80,8 @@ public final class ReiTarget implements ClientTarget, Listener {
         int handledResets = -1;
         int generation = -1;
         byte[] sent = new byte[0];
+        /** {@code Copy.print} of every index when it was sent (compared after a rebuild). */
+        Object[] prints = new Object[0];
         volatile Object[] ghosts = new Object[0];
         volatile boolean scheduled;
         volatile String last = "nothing sent";
@@ -111,6 +116,7 @@ public final class ReiTarget implements ClientTarget, Listener {
     private volatile String status = "not built yet";
     private Scheduler.Task check;
     private boolean listening;
+    private volatile boolean stopped;
 
     /**
      * {@code locks}: the player's current lock view (main thread; {@code SyncService::locksOf}); {@code clients}: the
@@ -391,14 +397,24 @@ public final class ReiTarget implements ClientTarget, Listener {
                 }
             }
             int resets = st.resets.get();               // a reset arriving later triggers another full resend
-            boolean full = force || resets != st.handledResets || st.generation != gen;
-            CopyPlan.Plan plan = CopyPlan.plan(st.sent, want, full);
+            boolean full = force || resets != st.handledResets;
+            boolean[] changed = null;
+            Object[] prints = new Object[n];
+            for (int i = 0; i < n; i++) prints[i] = pr.copies().get(i).print();
+            if (!full && st.generation != gen) {          // a rebuild: only entries whose content changed are re-sent
+                changed = new boolean[Math.max(n, st.sent.length)];
+                for (int i = 0; i < changed.length; i++) {
+                    changed[i] = i >= n || i >= st.prints.length || !java.util.Objects.equals(st.prints[i], prints[i]);
+                }
+            }
+            CopyPlan.Plan plan = CopyPlan.plan(st.sent, want, full, changed);
             st.last = nv + " vanilla copies, " + ns + " search copies (" + d.why()
                     + (d.displaySync() ? ", display sync on" : "") + ")";
             if (plan.empty()) {
                 st.handledResets = resets;
                 st.generation = gen;
                 st.sent = want;
+                st.prints = prints;
                 st.ghosts = ghosts;
                 return Refresh.UNCHANGED;
             }
@@ -427,10 +443,12 @@ public final class ReiTarget implements ClientTarget, Listener {
                     maybe[i] = was != CopyPlan.NONE ? was : i < n ? want[i] : CopyPlan.NONE;
                 }
                 st.sent = maybe;
+                st.prints = new Object[0];
                 st.generation = -1;
                 return Refresh.FAILED;
             }
             st.sent = want;
+            st.prints = prints;
             st.handledResets = resets;
             st.generation = gen;
             if (settings.debug()) log.info("rei: " + p.getName() + " " + plan + " (" + st.last + ")");
@@ -449,27 +467,51 @@ public final class ReiTarget implements ClientTarget, Listener {
     }
 
     @Override
-    public void onRecipesResent(Player p, ClientInfo c) {
-        if (skipReason(c) != null || c.protocol() < ReiPackets.FIRST_BOOK_PROTOCOL) return;
+    public boolean onRecipesResent(Player p, ClientInfo c) {
+        if (skipReason(c) != null || c.protocol() < ReiPackets.FIRST_BOOK_PROTOCOL) return false;
         boolean rei;
         try {
             rei = ReiPackets.announcesRei(p.getListeningPluginChannels());
         } catch (RuntimeException ex) {
             rei = false;
         }
-        if (!rei) return;
+        if (!rei) return false;
+        c.expectOwnBookReset();                             // reported to every target by the sync service right now
         try {
-            ReiNms.sendInitialRecipeBook(Nms.handle(p));        // the tap reports the reset; every target re-adds
+            ReiNms.sendInitialRecipeBook(Nms.handle(p));
             if (settings.debug()) log.info("rei: recipe book sent again to " + p.getName() + " after a recipe update");
+            return true;
         } catch (ReflectiveOperationException | RuntimeException ex) {
+            c.cancelOwnBookReset();
             log.warning("REI: could not resend the recipe book to " + p.getName() + ": " + Nms.describe(ex));
+            return false;
+        }
+    }
+
+    /** Removes every copy this target added (reload / disable while the player stays online). */
+    @Override
+    public void detach(Player p, ClientInfo c) {
+        State st = c.stateOrNull(STATE);
+        if (st == null || nms == null) return;
+        synchronized (st) {
+            List<Integer> ids = new ArrayList<>();
+            for (int i = 0; i < st.sent.length; i++) if (st.sent[i] != CopyPlan.NONE) ids.add(BASE_ID + i);
+            st.sent = new byte[0];
+            st.ghosts = new Object[0];
+            st.generation = -1;
+            if (ids.isEmpty()) return;
+            try {
+                Packets.send(p, nms.removePacket(ids));
+            } catch (ReflectiveOperationException | RuntimeException ex) {
+                log.fine("REI copies of " + p.getName() + " not removed: " + Nms.describe(ex));
+            }
         }
     }
 
     // ------------------------------------------------------------------ out-of-band triggers
 
     private synchronized void startListening() {
-        if (listening || plugin == null || scheduler == null || !copiesConfigured()) return;
+        if (stopped || listening || plugin == null || scheduler == null || !copiesConfigured()) return;
         listening = true;
         Bukkit.getPluginManager().registerEvents(this, plugin);
         check = scheduler.globalTimer(this::checkAll, CHECK_TICKS, CHECK_TICKS);
@@ -477,6 +519,7 @@ public final class ReiTarget implements ClientTarget, Listener {
 
     @Override
     public synchronized void stop() {
+        stopped = true;                                     // a build finishing after this never registers again
         if (!listening) return;
         listening = false;
         HandlerList.unregisterAll(this);
@@ -504,20 +547,25 @@ public final class ReiTarget implements ClientTarget, Listener {
 
     /** Re-checks {@code p} on its own thread on the next tick (once, however many triggers arrive meanwhile). */
     private void later(Player p) {
-        if (p == null || scheduler == null || active.generation() < 0) return;
+        if (stopped || p == null || scheduler == null || active.generation() < 0) return;
         ClientInfo c = clients.apply(p.getUniqueId());
         if (c == null) return;
         State st = c.state(STATE, State::new);
         if (st.scheduled) return;
         st.scheduled = true;
-        boolean ok = scheduler.entity(p, () -> {
-            st.scheduled = false;
-            try {
-                if (p.isOnline() && skipReason(c) == null) sync(p, c, locks.apply(p), false);
-            } catch (RuntimeException ex) {
-                log.warning("REI: check for " + p.getName() + " failed: " + Nms.describe(ex));
-            }
-        });
+        boolean ok;
+        try {
+            ok = scheduler.entity(p, () -> {
+                st.scheduled = false;
+                try {
+                    if (!stopped && p.isOnline() && skipReason(c) == null) sync(p, c, locks.apply(p), false);
+                } catch (RuntimeException ex) {
+                    log.warning("REI: check for " + p.getName() + " failed: " + Nms.describe(ex));
+                }
+            }, () -> st.scheduled = false);                 // retired (player died before it ran)
+        } catch (RuntimeException ex) {
+            ok = false;
+        }
         if (!ok) st.scheduled = false;
     }
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package harness.rei;
 
 import io.github.slimefuntojei.target.rei.ReiPackets;

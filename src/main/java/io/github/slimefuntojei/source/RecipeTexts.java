@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.source;
 
 import io.github.slimefuntojei.model.Text;
@@ -25,4 +27,9 @@ public interface RecipeTexts {
 
     /** Line of a recipe larger than 3×3. */
     Text gridTooLarge();
+
+    /** Several machine names for one line (identical work of several machines), in the given order. */
+    default String machineList(java.util.List<String> machines) {
+        return String.join(" / ", machines);
+    }
 }

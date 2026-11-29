@@ -7,6 +7,7 @@
 # Usage: fetch.sh <refs-dir> [version ...]   (default: every client version of harness/neoforge/versions.txt)
 # Sources: piston-meta.mojang.com (sha1 from the version JSON), maven.creeperhost.net (NeoForge mirror; maven.neoforged.net
 # is not reachable from the build host; sha1 from the mirror), repo1.maven.org (sha1 from Maven Central).
+# SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 [ $# -ge 1 ] || { sed -n 2,9p "$0"; exit 2; }
 mkdir -p "$1"; REFS=$(realpath "$1"); shift

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.neoforge;
 
 import io.github.slimefuntojei.config.Lang;
@@ -61,12 +63,19 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     /** Remembered lock views of players that cannot be refreshed live (bounded). */
     static final int MAX_REMEMBERED = 4096;
 
-    /** A built payload for one client protocol. */
-    public record Built(CompiledPayload compiled, byte[] loginBytes, String idSource, String markers, boolean named) {
+    /**
+     * A built payload for one client protocol. {@code enchantments}: the client's enchantment registry keys in id order
+     * when the payload uses search markers (for dumps), else empty.
+     */
+    public record Built(CompiledPayload compiled, byte[] loginBytes, String idSource, String markers, boolean named,
+                        List<String> enchantments) {
     }
 
     static final class State {
+        /** What the next recipe update (or, for login-only versions, the next login) carries. */
         volatile byte[] bytes;
+        /** What the client last received. */
+        volatile byte[] delivered;
         volatile boolean hinted;
         volatile long sentAt;
         volatile int refreshes;
@@ -210,7 +219,7 @@ public final class NeoForgeJeiTarget implements ClientTarget {
                     CompiledPayload c = PayloadFormat.NEOFORGE_RECIPE_CONTENT.compileWithin(g.set, ids, search, g.placeholders,
                             named, settings.payload().maxBytes());
                     byte[] login = c.assemble(g.login);
-                    out.put(proto, new Built(c, login, ids.source(), markers, named));
+                    out.put(proto, new Built(c, login, ids.source(), markers, named, "on".equals(markers) ? g.enchantments : List.of()));
                     String line = String.format(Locale.ROOT,
                             "neoforge-jei protocol %d (%s): %d recipes %s, detail %d, %d bytes per copy for a new player (max %d), "
                                     + "%d skipped, ingredients %s, markers %s (%d results)%s",
@@ -221,6 +230,11 @@ public final class NeoForgeJeiTarget implements ClientTarget {
                     log.info(line);
                     if (c.skipped() > 0) log.info("neoforge-jei protocol " + proto + " first skipped: "
                             + c.problems().subList(0, Math.min(5, c.problems().size())));
+                    String cut = io.github.slimefuntojei.target.fabric.PayloadNotes.machineWorkCut(ID, proto, c);
+                    if (cut != null) {
+                        g.line(cut);
+                        log.warning(cut);
+                    }
                 } catch (RuntimeException | LinkageError ex) {
                     off.put(proto, ex.toString());
                 }
@@ -265,6 +279,8 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         } else {
             s.append("on: protocols ").append(active.keySet());
             if (!unavailable.isEmpty()) s.append(", unavailable ").append(unavailable.keySet());
+            s.append(io.github.slimefuntojei.target.fabric.PayloadNotes.machineWorkStatus(active.entrySet().stream()
+                    .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> e.getValue().compiled()))));
         }
         if (tags == null) s.append("; live refresh off (").append(tagsProblem).append(')');
         if (cfg.namedIngredients()) s.append("; named-ingredients is not available in this build (plain items are sent)");
@@ -312,7 +328,9 @@ public final class NeoForgeJeiTarget implements ClientTarget {
             st.bytes = bytes;
         }
         try {
-            return List.of(ServerShape.get().customPayload(PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel(), bytes));
+            List<Object> out = List.of(ServerShape.get().customPayload(PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel(), bytes));
+            st.delivered = bytes;
+            return out;
         } catch (ReflectiveOperationException ex) {
             return List.of();
         }
@@ -341,13 +359,21 @@ public final class NeoForgeJeiTarget implements ClientTarget {
             log.warning("neoforge-jei payload of " + bytes.length + " bytes exceeds payload.max-bytes; not sent to " + p.getName());
             return Refresh.FAILED;
         }
-        if (!force && Arrays.equals(bytes, st.bytes)) return Refresh.UNCHANGED;
-        st.bytes = bytes;
-        if (!refreshable(c.protocol())) {
+        if (!refreshable(c.protocol())) {                // login only: remembered for the next login
+            if (!force && Arrays.equals(bytes, st.bytes)) return Refresh.UNCHANGED;
+            st.bytes = bytes;
             remember(p.getUniqueId(), locks);
             return Refresh.STORED;
         }
-        if (tags == null || (!force && !jeiMaybePresent(p))) return Refresh.STORED;
+        if (!force && Arrays.equals(bytes, st.delivered)) {
+            st.bytes = bytes;
+            return Refresh.UNCHANGED;
+        }
+        st.bytes = bytes;                                  // the next recipe update carries it in any case
+        if (tags == null) return Refresh.STORED;
+        // NeoForge clients announce their play channels at the end of configuration; one that registers in play is
+        // refreshed again by the sync service when its jei:* channels arrive
+        if (!force && !jeiMaybePresent(p)) return Refresh.PENDING;
         try {
             Object payload = ServerShape.get().customPayload(PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel(), bytes);
             c.write(List.of(payload, tags.fresh()));
@@ -355,6 +381,7 @@ public final class NeoForgeJeiTarget implements ClientTarget {
             log.warning("neoforge-jei refresh for " + p.getName() + " failed: " + Nms.describe(ex));
             return Refresh.FAILED;
         }
+        st.delivered = bytes;
         st.sentAt = System.currentTimeMillis();
         st.refreshes++;
         if (settings.debug()) log.info("neoforge-jei refresh for " + p.getName() + " (" + bytes.length + " bytes + tags)");
@@ -387,16 +414,20 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     }
 
     /**
-     * False only when the client announced its play channels and none is JEI's. NeoForge announces them at the end of
-     * configuration; if the server did not keep that list (unknown = empty) a refresh is sent anyway: it costs one
-     * payload, and a NeoForge client without JEI just stores it.
+     * False only when the client announced its own play channels and none is JEI's. NeoForge announces them at the end
+     * of configuration; if the server did not keep that list (unknown = empty, or only channels other plugins announce
+     * for the client, such as ViaVersion's {@code vv:*}) a refresh is sent anyway: it costs one payload, and a NeoForge
+     * client without JEI just stores it.
      */
     static boolean jeiMaybePresent(Player p) {
         try {
             Set<String> ch = p.getListeningPluginChannels();
-            if (ch.isEmpty()) return true;
-            for (String s : ch) if (s.startsWith("jei:")) return true;
-            return false;
+            boolean own = false;
+            for (String s : ch) {
+                if (s.startsWith("jei:")) return true;
+                if (!s.startsWith("vv:")) own = true;
+            }
+            return !own;
         } catch (RuntimeException ex) {
             return true;
         }
@@ -412,10 +443,10 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         return false;
     }
 
-    /** Bytes last given to this client (0 = none). */
+    /** Size of the payload this client last received (0 = none). */
     public int sentBytes(ClientInfo c) {
         State st = c.stateOrNull(STATE);
-        return st == null || st.bytes == null ? 0 : st.bytes.length;
+        return st == null || st.delivered == null ? 0 : st.delivered.length;
     }
 
     @Override
@@ -436,7 +467,13 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         meta.put("ingredients", b.named() ? "named" : "plain");
         meta.put("markers", b.markers());
         meta.put("markedResults", b.compiled().markedResults());
+        meta.put("machineWork", b.compiled().optionalKept() + "/" + b.compiled().optionalTotal());
         meta.put("liveRefresh", refreshable(protocol));
+        if (!b.enchantments().isEmpty()) {
+            // decode with: harness/neoforge/run.sh <version> … --pack <world>/datapacks/slimefuntojei_index <this .bin>
+            meta.put("markerPack", "<world>/datapacks/slimefuntojei_index");
+            meta.put("enchantments", b.enchantments());
+        }
         return new Dump(PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel(), bytes, meta);
     }
 

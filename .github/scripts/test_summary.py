@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Prints a Markdown summary of JUnit XML results (used by .github/workflows/build.yml for the job summary).
 
 Usage: test_summary.py <directory with TEST-*.xml>

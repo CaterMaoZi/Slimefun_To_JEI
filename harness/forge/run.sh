@@ -1,6 +1,7 @@
 #!/bin/bash
 # Static check of the JEI "+" channel families on the real JEI and Forge jars (read with ASM, never executed).
 # Usage: run.sh <refs-dir> <plugin-classes-dir> <work-dir>    (runs fetch.sh first). Prints "### forge: PASS".
+# SPDX-License-Identifier: Apache-2.0
 set -uo pipefail
 [ $# -ge 3 ] || { sed -n 2,3p "$0"; exit 2; }
 H=$(cd "$(dirname "$0")" && pwd); J=${JAVA_HOME:?set JAVA_HOME}/bin

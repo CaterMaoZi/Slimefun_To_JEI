@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.config;
 
 import io.github.slimefuntojei.model.Placeholders;
@@ -241,12 +243,74 @@ public final class Lang implements RecipeTexts {
 
     @Override
     public Text craftedIn(String machine) {
-        return text("recipe.crafted-in", arg("machine", machine == null ? "" : machine));
+        return text("recipe.crafted-in", arg("machine", spaced(raw(code, "recipe.crafted-in"), "machine", machine)));
     }
 
     @Override
     public Text processedIn(String machine) {
-        return text("recipe.processed-in", arg("machine", machine == null ? "" : machine));
+        return text("recipe.processed-in", arg("machine", spaced(raw(code, "recipe.processed-in"), "machine", machine)));
+    }
+
+    @Override
+    public String machineList(List<String> machines) {
+        return String.join(plain("recipe.machine-separator"), machines);
+    }
+
+    /**
+     * {@code value} for {@code <name>} in {@code template}, with a space added on each side where Han text of the
+     * template meets a Latin letter or digit of the value ("需在电力压制机 II 中加工", not "…II中加工").
+     */
+    static String spaced(String template, String name, String value) {
+        if (value == null || value.isEmpty()) return "";
+        String tag = "<" + name + ">";
+        int at = template == null ? -1 : template.indexOf(tag);
+        if (at < 0) return value;
+        int before = visibleBefore(template, at), after = visibleAfter(template, at + tag.length());
+        StringBuilder b = new StringBuilder(value.length() + 2);
+        if (han(before) && latin(value.codePointAt(0))) b.append(' ');
+        b.append(value);
+        if (han(after) && latin(value.codePointBefore(value.length()))) b.append(' ');
+        return b.toString();
+    }
+
+    /** Code point of the visible character before {@code end} (MiniMessage tags skipped), or -1. */
+    private static int visibleBefore(String s, int end) {
+        int i = end;
+        while (i > 0) {
+            char c = s.charAt(i - 1);
+            if (c == '>') {
+                int open = s.lastIndexOf('<', i - 1);
+                if (open < 0) return c;
+                i = open;
+                continue;
+            }
+            return s.codePointBefore(i);
+        }
+        return -1;
+    }
+
+    /** Code point of the visible character from {@code start} on (MiniMessage tags skipped), or -1. */
+    private static int visibleAfter(String s, int start) {
+        int i = start;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (c == '<') {
+                int close = s.indexOf('>', i);
+                if (close < 0) return c;
+                i = close + 1;
+                continue;
+            }
+            return s.codePointAt(i);
+        }
+        return -1;
+    }
+
+    private static boolean han(int cp) {
+        return cp >= 0 && Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN;
+    }
+
+    private static boolean latin(int cp) {
+        return cp < 128 && Character.isLetterOrDigit(cp);
     }
 
     @Override

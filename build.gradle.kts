@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 plugins {
     java
 }
@@ -51,11 +53,21 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all,-processing,-classfile,-serial", "-parameters"))
 }
 
+// plugin.yml "website" (shown by /version and plugin lists): -Pwebsite=<url>, else the GitHub repository a CI build runs
+// in (GITHUB_REPOSITORY), else the line is left out.
+val website = providers.gradleProperty("website")
+    .orElse(providers.environmentVariable("GITHUB_REPOSITORY").map { "https://github.com/$it" })
+    .getOrElse("")
+
 tasks.processResources {
-    val props = mapOf("version" to project.version.toString())
+    val props = mapOf("version" to project.version.toString(), "website" to website)
+    val noWebsite = website.isBlank()
     inputs.properties(props)
     filteringCharset = "UTF-8"
-    filesMatching("plugin.yml") { expand(props) }
+    filesMatching("plugin.yml") {
+        expand(props)
+        filter { line: String -> if (noWebsite && line.startsWith("website:")) null else line }
+    }
 }
 
 tasks.jar {

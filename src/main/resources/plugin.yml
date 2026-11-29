@@ -3,7 +3,8 @@ version: '${version}'
 main: io.github.slimefuntojei.SlimeFunToJEI
 api-version: '1.20.5'
 description: Shows Slimefun (and all server) recipes in JEI, REI and the vanilla recipe book, without a server mod.
-website: https://github.com/OWNER/SlimeFunToJEI
+# Filled in by the build (the GitHub repository on CI, or -Pwebsite=<url>); the line is left out when unknown.
+website: '${website}'
 authors: [SlimeFunToJEI contributors]
 softdepend: [Slimefun, ViaVersion, ViaBackwards]
 # folia-supported: true   # added once the Folia smoke test passes (docs/DESIGN.md, "Threading and Folia")
@@ -27,24 +28,36 @@ permissions:
       slimefuntojei.command.refresh: true
       slimefuntojei.command.dump: true
       slimefuntojei.notify: true
+  # The command itself needs slimefuntojei.command; every sub-command node below grants it, so giving a staff member
+  # only slimefuntojei.command.status (for example) is enough for /slimefuntojei status.
   slimefuntojei.command:
-    description: Use /slimefuntojei (each sub-command has its own permission).
+    description: Use /slimefuntojei and its help (each sub-command has its own permission).
     default: op
   slimefuntojei.command.status:
     description: /slimefuntojei status
     default: op
+    children:
+      slimefuntojei.command: true
   slimefuntojei.command.player:
     description: /slimefuntojei player <name>
     default: op
+    children:
+      slimefuntojei.command: true
   slimefuntojei.command.reload:
     description: /slimefuntojei reload and /slimefuntojei rebuild
     default: op
+    children:
+      slimefuntojei.command: true
   slimefuntojei.command.refresh:
     description: /slimefuntojei refresh <player|*>
     default: op
+    children:
+      slimefuntojei.command: true
   slimefuntojei.command.dump:
     description: /slimefuntojei dump (writes payload files for the offline decoder)
     default: op
+    children:
+      slimefuntojei.command: true
   slimefuntojei.notify:
     description: Receive admin notices (for example "search index updated, restart needed").
     default: op

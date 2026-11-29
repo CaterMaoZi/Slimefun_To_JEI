@@ -1,6 +1,7 @@
 #!/bin/bash
 # Downloads the JEI / Forge jars of jars.txt into <refs>/<folder>/ (one new folder per jar), each checked against the
 # .sha1 its Maven repository publishes. Existing files are re-checked, never re-downloaded. Usage: fetch.sh <refs-dir>
+# SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 [ $# -ge 1 ] || { sed -n 2,3p "$0"; exit 2; }
 mkdir -p "$1"; REFS=$(realpath "$1"); H=$(cd "$(dirname "$0")" && pwd)

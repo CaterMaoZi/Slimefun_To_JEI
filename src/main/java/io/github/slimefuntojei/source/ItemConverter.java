@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.source;
 
 import io.github.slimefuntojei.model.Display;
@@ -49,8 +51,13 @@ public final class ItemConverter {
         if (type.isAir() || !type.isItem()) return null;
         String key = type.getKey().toString();
         Mark mark = mark(s, key);
+        int limit = stackLimit(type);
+        int amount = s.getAmount();
+        // the client checks counts against the base item's stack size: a damageable item can never stack, so clamp it;
+        // anything else keeps its count and the encoders add max_stack_size (Display.overStacked)
+        if (limit > 0 && amount > limit && durability(type) > 0) amount = limit;
         if (!s.hasItemMeta()) {
-            Display d = Display.plain(key, s.getAmount());
+            Display d = Display.plain(key, amount).withStackLimit(limit);
             return mark == null ? d : d.withMark(mark);
         }
         ItemMeta m = s.getItemMeta();
@@ -84,7 +91,24 @@ public final class ItemConverter {
                 // a head without a usable profile is shown as a plain head
             }
         }
-        return new Display(key, s.getAmount(), name, itemName, lore, glint, model, profile, mark);
+        return new Display(key, amount, name, itemName, lore, glint, model, profile, mark, limit);
+    }
+
+    /** The base item's own maximum stack size (0 = unknown). */
+    static int stackLimit(Material type) {
+        try {
+            return type.getMaxStackSize();
+        } catch (RuntimeException | LinkageError ex) {
+            return 0;
+        }
+    }
+
+    private static int durability(Material type) {
+        try {
+            return type.getMaxDurability();
+        } catch (RuntimeException | LinkageError ex) {
+            return 0;
+        }
     }
 
     private Mark mark(ItemStack s, String key) {

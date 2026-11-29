@@ -2,18 +2,20 @@
 # The plugin never sends a byte payload to a (target, client protocol) pair that is not listed here, unless the
 # server owner sets targets.allow-unverified-protocols: true. One wrong byte disconnects the player.
 #
-# Maintained by the harness run before each release (tools/harness/README.md); never edited by hand to "make it work".
-# Every entry below must name the harness report that proved it (reports are attached to the GitHub release).
-# Empty lists = nothing verified yet for this build (development snapshot).
+# Maintained by the harness runs before each release (tools/harness/README.md for fabric-jei, via-steps, search-markers
+# and datapack-formats; harness/neoforge/README.md for neoforge-jei; harness/rei/README.md for rei-display-sync); never
+# edited by hand to "make it work". Every entry below names the harness and run that proved it; the results tables are
+# in those README files of the tagged commit. Empty lists = nothing verified yet for this build (development snapshot).
 format: 1
 
-# fabric:recipe_sync body decoded with the client version's own codecs (Mojang jar + Fabric API recipe module).
+# fabric:recipe_sync body decoded with the client version's own codecs (Mojang jar, framing of Fabric API's recipe module).
 # 2026-11-29, tools/harness/client/run.sh on the official Mojang server jars 26.1.2 (sha256 4723380bd2a0a020…),
 # 26.2 (183c0499c5f85557…) and 26.3 (a362163eec5d1612…): all vanilla recipes of each jar + samples, every detail
-# level, open and locked, decoded and fully consumed (report: tools/harness/README.md, "Results").
-# 774 (1.21.11, 1.21.x wire layout) is byte-identical to the predecessor encoder that was decoded on 1.21.11, but has
-# not been decoded by this harness (needs Mojang-named 1.21.11 classes): not listed.
-fabric-jei: [775, 776, 777]
+# level (0-6), open and locked, decoded and fully consumed (report: tools/harness/README.md, "Results").
+# 2026-11-29, tools/harness/client/run-1.21.11.sh on the official Mojang 1.21.11 server jar (bundler sha256
+# f83b8e093865806f…, renamed with Mojang's server.txt), 1.21.x wire layout, Fabric API 0.141.x framing (fabric-recipe-api-v1
+# 8.2.4, read with javap): same checks (774).
+fabric-jei: [774, 775, 776, 777]
 
 # neoforge:recipe_content decoded with NeoForge's own RecipeContentPayload.STREAM_CODEC (from the NeoForge universal jar
 # of that version) on the official Mojang server jar of the client version (1.21.x remapped with Mojang's mappings):

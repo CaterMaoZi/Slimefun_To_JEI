@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.search;
 
 import io.github.slimefuntojei.ids.NativeIds;
@@ -20,9 +22,14 @@ import java.util.logging.Logger;
  */
 public final class SearchIndexService {
 
-    /** Live markers (enchantment key → server network id), whether the pack changed, its size and a log line. */
-    public record Result(Map<String, Integer> liveMarkers, boolean packChanged, int entries, String summary) {
-        public static final Result OFF = new Result(Map.of(), false, 0, "search index: off");
+    /**
+     * Live markers (enchantment key → server network id), whether the pack changed, its size, a log line and (when
+     * markers are live) every key of the server's enchantment registry in network-id order (for payload dumps: the
+     * offline decoder rebuilds the client's registry from it).
+     */
+    public record Result(Map<String, Integer> liveMarkers, boolean packChanged, int entries, String summary,
+                         List<String> enchantmentOrder) {
+        public static final Result OFF = new Result(Map.of(), false, 0, "search index: off", List.of());
     }
 
     /** Texts for the pack (from the language file). */
@@ -73,9 +80,18 @@ public final class SearchIndexService {
             log.log(Level.WARNING, "Could not write the search index pack", t);
         }
         Map<String, Integer> live = new HashMap<>();
+        List<String> order = List.of();
         String summary;
         try {
             Map<String, Integer> registry = NativeIds.enchantmentIds();
+            String[] byId = new String[registry.size()];
+            boolean dense = true;
+            for (Map.Entry<String, Integer> e : registry.entrySet()) {
+                int id = e.getValue();
+                if (id < 0 || id >= byId.length || byId[id] != null) dense = false;
+                else byId[id] = e.getKey();
+            }
+            if (dense) order = List.of(byId);
             for (SearchIndexPack.Entry e : entries) {
                 String key = MarkerKeys.enchantmentKey(e.mark());
                 Integer id = registry.get(key);
@@ -93,7 +109,8 @@ public final class SearchIndexService {
             summary = "search index: markers unavailable (" + t + ")";
             log.log(Level.FINE, "Could not read the enchantment registry; search markers are not used", t);
             live.clear();
+            order = List.of();
         }
-        return new Result(Map.copyOf(live), changed, entries.size(), summary);
+        return new Result(Map.copyOf(live), changed, entries.size(), summary, live.isEmpty() ? List.of() : order);
     }
 }

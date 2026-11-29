@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.model;
 
 /** Lock state of one player at one moment: true when the recipes with {@code lockKey} must show the Locked grid. */

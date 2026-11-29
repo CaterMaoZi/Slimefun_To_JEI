@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.sync;
 
 import io.github.slimefuntojei.config.Lang;
@@ -30,10 +32,13 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRegisterChannelEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.plugin.Plugin;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -51,13 +56,29 @@ import java.util.logging.Logger;
  *   "before profile" lock view, then {@code prepareMain} of every target (NMS objects);</li>
  *   <li>{@code prepareAsync} of every target on the async scheduler (payload encoding per client protocol);</li>
  *   <li>swap: every target {@code activate}s the new generation, every player is marked dirty;</li>
- *   <li>per player (every 2 s, on research hints, permission polls and book resets): snapshot the lock view and let
- *   each applicable target refresh (it sends only when the bytes / entries differ), with a per-player cooldown.</li>
+ *   <li>per player (every 2 s, on research hints, permission re-checks, book resets, respawn and when the client
+ *   registers its JEI channels): snapshot the lock view and let each applicable target refresh (it sends only when the
+ *   bytes / entries differ), with a per-player cooldown. A target that could not deliver yet because the viewer had
+ *   not announced its channels ({@link Refresh#PENDING}) is retried for {@value #PENDING_RETRY_MS} ms and again when
+ *   the channels arrive.</li>
  * </ol>
+ * After {@link #stop} nothing of this instance runs again: a build still encoding is dropped, and no timer, listener or
+ * queued rebuild comes back.
  * Also the {@link TapCallbacks} of the Netty handlers: login packets around the first recipe update, later recipe
  * updates, recipe-book resets and clicks on display-only entries.
  */
 public final class SyncService implements TapCallbacks, Listener {
+
+    /** How long a {@link Refresh#PENDING} target is retried on every poll. */
+    static final long PENDING_RETRY_MS = 30_000L;
+    /** A queued refresh check that has not run after this long is considered lost and queued again. */
+    static final long STALE_SCHEDULE_MS = 10_000L;
+    /** Polls (2 s each) per permission re-check round: each player is re-checked once per round, in its own poll. */
+    static final int RECHECK_BUCKETS = 15;
+    /** Ticks between a JEI channel registration and the refresh it triggers (all channels arrive in one packet). */
+    static final long CHANNEL_DELAY_TICKS = 5L;
+    /** Upper bound of remembered {@code slimefuntojei.sync} results (used at the next login, before the first refresh). */
+    static final int MAX_REMEMBERED_PERMISSIONS = 10_000;
 
     private final Plugin plugin;
     private final Settings settings;
@@ -68,6 +89,8 @@ public final class SyncService implements TapCallbacks, Listener {
     private final Scheduler scheduler;
     private final List<ClientTarget> targets = new CopyOnWriteArrayList<>();
     private final Map<UUID, PlayerState> players = new ConcurrentHashMap<>();
+    /** Last {@code slimefuntojei.sync} result per player, written on the player's thread, read by Netty at login. */
+    private final Map<UUID, Boolean> syncPermission = new ConcurrentHashMap<>();
     private final Set<String> warned = ConcurrentHashMap.newKeySet();
     private final AtomicInteger generations = new AtomicInteger();
     private final int serverProtocol;
@@ -82,7 +105,9 @@ public final class SyncService implements TapCallbacks, Listener {
     private volatile Generation current;
     private volatile boolean building, rebuildAgain;
     private volatile boolean externalPending;
-    private Scheduler.Task pendingBuild, poll, registryCheck, permissionPoll, fallbackBuild;
+    private volatile boolean stopped;
+    private Scheduler.Task pendingBuild, poll, registryCheck, fallbackBuild;
+    private long polls;
     private int lastRegistrySize = -1;
     private volatile long lastBuildMs;
     private volatile int lastBuildRecipes;
@@ -136,7 +161,9 @@ public final class SyncService implements TapCallbacks, Listener {
         if (sf.isPresent()) {
             SlimefunBridge b = sf.get();
             try {
-                b.onResearchHint(plugin, uuid -> scheduler.globalLater(() -> markDirty(uuid), 120));
+                b.onResearchHint(plugin, uuid -> {
+                    if (!stopped) scheduler.globalLater(() -> markDirty(uuid), 120);
+                });
             } catch (RuntimeException | LinkageError ex) {
                 log.warning("Research events unavailable (polling only): " + ex);
             }
@@ -156,16 +183,21 @@ public final class SyncService implements TapCallbacks, Listener {
             if (current == null && !building && pendingBuild == null) build("startup");
         }, 100L + delay);
         poll = scheduler.globalTimer(this::poll, 60L, 40L);
-        permissionPoll = scheduler.globalTimer(() -> {
-            for (PlayerState st : players.values()) st.recheck = true;
-        }, 600L, 600L);
     }
 
+    /**
+     * Stops this instance for good (plugin disable, {@code /slimefuntojei reload}). Recipe-book entries the targets
+     * added are removed from the players who stay online, so a reload does not leave stale or duplicate entries
+     * behind (the next instance starts with empty per-connection state and adds everything again).
+     */
     public void stop() {
-        for (Scheduler.Task t : new Scheduler.Task[]{pendingBuild, poll, registryCheck, permissionPoll, fallbackBuild}) {
+        stopped = true;
+        for (Scheduler.Task t : new Scheduler.Task[]{pendingBuild, poll, registryCheck, fallbackBuild}) {
             if (t != null) t.cancel();
         }
+        pendingBuild = null;
         HandlerList.unregisterAll(this);
+        detachAll();
         for (ClientTarget t : targets) {
             try {
                 t.stop();
@@ -179,11 +211,40 @@ public final class SyncService implements TapCallbacks, Listener {
         players.clear();
     }
 
+    /** Removes what the targets added to the clients of the players who stay online (not while the server stops). */
+    private void detachAll() {
+        if (netty == null || serverStopping()) return;
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            ClientInfo c = netty.client(p.getUniqueId());
+            if (c == null) continue;
+            for (ClientTarget t : targets) {
+                try {
+                    t.detach(p, c);
+                } catch (RuntimeException ex) {
+                    log.fine(t.id() + ": entries of " + p.getName() + " not removed: " + ex);
+                }
+            }
+        }
+    }
+
+    private static boolean serverStopping() {
+        try {
+            return Bukkit.isStopping();
+        } catch (RuntimeException | LinkageError ex) {
+            return false;
+        }
+    }
+
+    /** True once {@link #stop} ran. */
+    public boolean stopped() {
+        return stopped;
+    }
+
     // ------------------------------------------------------------------ building
 
     /** Debounced build after {@code delayTicks}. Main thread. */
     public void scheduleBuild(long delayTicks, String reason) {
-        if (pendingBuild != null) return;
+        if (stopped || pendingBuild != null) return;
         pendingBuild = scheduler.globalLater(() -> {
             pendingBuild = null;
             build(reason);
@@ -199,6 +260,7 @@ public final class SyncService implements TapCallbacks, Listener {
 
     /** Starts a build now (main / global thread); the result is swapped in asynchronously. */
     public void build(String reason) {
+        if (stopped) return;
         if (building) {
             rebuildAgain = true;
             return;
@@ -211,17 +273,19 @@ public final class SyncService implements TapCallbacks, Listener {
             RecipeSet set = new RecipeCollector(settings.sources(), lang, lang.placeholders(), sf, log).collect();
             IdTable nat = IdTables.nativeTable();
             Map<String, Integer> markers = Map.of();
+            List<String> enchantments = List.of();
             if (search != null) {
                 SearchIndexService.Result r = search.update(set, new SearchIndexService.Texts(lang.plain("search.pack-description"),
                         lang.plain("search.pack-readme")));
                 markers = r.liveMarkers();
+                enchantments = r.enchantmentOrder();
                 searchSummary = r.summary();
                 log.info(searchSummary);
                 if (r.packChanged()) notifyAdmins("notify.index-updated", Lang.arg("count", r.entries()));
             }
             LockView login = settings.sources().slimefun().lockUnresearched() && sf.isPresent()
                     ? sf.get().beforeProfile().snapshot(set.lockKeys()) : LockView.NONE;
-            g = new Generation(generations.incrementAndGet(), set, nat, markers, login, lang.placeholders(), reason);
+            g = new Generation(generations.incrementAndGet(), set, nat, markers, enchantments, login, lang.placeholders(), reason);
             for (ClientTarget t : targets) {
                 try {
                     t.prepareMain(g);
@@ -240,17 +304,31 @@ public final class SyncService implements TapCallbacks, Listener {
         Generation gen = g;
         scheduler.async(() -> {
             for (ClientTarget t : targets) {
+                if (stopped) break;
                 try {
                     t.prepareAsync(gen);
                 } catch (Throwable ex) {
                     log.log(Level.WARNING, t.id() + ": encoding failed", ex);
                 }
             }
-            scheduler.global(() -> activate(gen, t0));
+            if (stopped) {
+                building = false;
+                return;
+            }
+            try {
+                scheduler.global(() -> activate(gen, t0));
+            } catch (RuntimeException | LinkageError ex) {
+                building = false;                         // plugin disabled meanwhile
+            }
         });
     }
 
     private void activate(Generation g, long t0) {
+        if (stopped) {                                    // reload / disable while encoding: drop this build
+            building = false;
+            rebuildAgain = false;
+            return;
+        }
         try {
             for (ClientTarget t : targets) {
                 try {
@@ -267,7 +345,7 @@ public final class SyncService implements TapCallbacks, Listener {
         } finally {
             building = false;
         }
-        if (rebuildAgain) {
+        if (rebuildAgain && !stopped) {
             rebuildAgain = false;
             scheduleBuild(20, "queued rebuild");
         }
@@ -277,7 +355,47 @@ public final class SyncService implements TapCallbacks, Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent e) {
-        players.put(e.getPlayer().getUniqueId(), new PlayerState());
+        Player p = e.getPlayer();
+        players.computeIfAbsent(p.getUniqueId(), k -> new PlayerState());
+        ClientInfo c = netty == null ? null : netty.client(p.getUniqueId());
+        if (c != null) c.syncAllowed = syncAllowed(p);
+    }
+
+    /** Respawned: entity tasks queued while the player was dead were retired; check again. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRespawn(PlayerRespawnEvent e) {
+        PlayerState st = players.get(e.getPlayer().getUniqueId());
+        if (st == null) return;
+        st.dirty = true;
+        st.scheduled = false;
+    }
+
+    /**
+     * The client announced a JEI play channel. Fabric (and NeoForge clients that register in play) do so a moment
+     * after login, possibly after the first refresh already found the Slimefun profile and had to keep the real view
+     * ({@link Refresh#PENDING}): refresh now, on the player's thread, a few ticks later (one refresh per packet).
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRegisterChannel(PlayerRegisterChannelEvent e) {
+        String ch = e.getChannel();
+        if (stopped || ch == null || !ch.toLowerCase(Locale.ROOT).startsWith("jei:")) return;
+        Player p = e.getPlayer();
+        PlayerState st = players.computeIfAbsent(p.getUniqueId(), k -> new PlayerState());
+        st.dirty = true;
+        if (st.channelScheduled || current == null || netty == null) return;
+        ClientInfo c = netty.client(p.getUniqueId());
+        if (c == null) return;
+        st.channelScheduled = true;
+        boolean queued;
+        try {
+            queued = scheduler.entityLater(p, () -> {
+                st.channelScheduled = false;
+                refreshPlayer(p, c, st, false, true);
+            }, () -> st.channelScheduled = false, CHANNEL_DELAY_TICKS);
+        } catch (RuntimeException ex) {
+            queued = false;
+        }
+        if (!queued) st.channelScheduled = false;
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -302,62 +420,143 @@ public final class SyncService implements TapCallbacks, Listener {
         if (st != null) st.dirty = true;
     }
 
-    /** Every 2 s on the global thread: schedules a refresh check for every online player on its own thread. */
+    /**
+     * Every 2 s on the global thread: schedules a refresh check for every online player on its own thread, and flags
+     * one bucket of players (by UUID) for the permission re-check, so every player is re-checked every 30 s without
+     * re-checking everyone in the same tick.
+     */
     private void poll() {
-        if (current == null || netty == null) return;
+        if (stopped || current == null || netty == null) return;
+        long now = System.currentTimeMillis();
+        int bucket = (int) (polls++ % RECHECK_BUCKETS);
         for (Player p : Bukkit.getOnlinePlayers()) {
             PlayerState st = players.computeIfAbsent(p.getUniqueId(), k -> new PlayerState());
+            if (recheckBucket(p.getUniqueId()) == bucket) st.recheck = true;
             ClientInfo c = netty.client(p.getUniqueId());
-            if (c == null || st.scheduled) continue;
-            st.scheduled = true;
-            if (!scheduler.entity(p, () -> {
-                st.scheduled = false;
-                refreshPlayer(p, c, st, false);
-            })) st.scheduled = false;
+            if (c == null) continue;
+            queueCheck(st, now, p.isDead(), (task, retired) -> scheduler.entity(p, task, retired),
+                    () -> refreshPlayer(p, c, st, false, false));
         }
+    }
+
+    /** Runs a task on a player's thread: true when queued; {@code retired} runs instead when the task is dropped. */
+    @FunctionalInterface
+    interface EntityRunner {
+        boolean run(Runnable task, Runnable retired);
+    }
+
+    /**
+     * Queues one refresh check for a player, unless one is queued already (and not lost: queued less than
+     * {@link #STALE_SCHEDULE_MS} ago) or the player is dead (Paper retires the entity tasks of a dead player; the check
+     * comes after respawn). The flag is cleared when the task runs, is retired or cannot be queued, so a death never
+     * stops the checks for the rest of the session.
+     */
+    static boolean queueCheck(PlayerState st, long now, boolean dead, EntityRunner runner, Runnable check) {
+        if (st.scheduled && now - st.scheduledAt < STALE_SCHEDULE_MS) return false;
+        if (dead) return false;
+        st.scheduled = true;
+        st.scheduledAt = now;
+        boolean queued;
+        try {
+            queued = runner.run(() -> {
+                st.scheduled = false;
+                check.run();
+            }, () -> st.scheduled = false);
+        } catch (RuntimeException ex) {
+            queued = false;
+        }
+        if (!queued) st.scheduled = false;
+        return queued;
+    }
+
+    /**
+     * A target still holds data the client could not take ({@code pendingSince} ≠ 0): retried on every poll for
+     * {@link #PENDING_RETRY_MS}, and whenever the client registers its channels ({@code channels}).
+     */
+    static boolean retryPending(long pendingSince, long now, boolean channels) {
+        return pendingSince != 0 && (channels || now - pendingSince < PENDING_RETRY_MS);
+    }
+
+    /** The refresh the channel registration triggers for pending data does not wait for the cooldown. */
+    static boolean bypassCooldown(long pendingSince, boolean channels) {
+        return channels && pendingSince != 0;
+    }
+
+    /** {@code pendingSince} after a refresh in which some target returned PENDING ({@code waiting}) or none did. */
+    static long nextPendingSince(long before, boolean waiting, long now) {
+        if (!waiting) return 0;
+        return before == 0 ? now : before;
+    }
+
+    /** Permission re-check bucket of a player (0 … {@link #RECHECK_BUCKETS} - 1). */
+    static int recheckBucket(UUID id) {
+        return Math.floorMod(id.hashCode(), RECHECK_BUCKETS);
     }
 
     /** Refresh of one player (player's thread). {@code force}: resend even when unchanged (cooldown floor 1 s). */
     public Refresh refreshPlayer(Player p, ClientInfo c, boolean force) {
         PlayerState st = players.computeIfAbsent(p.getUniqueId(), k -> new PlayerState());
-        return refreshPlayer(p, c, st, force);
+        return refreshPlayer(p, c, st, force, false);
     }
 
-    private Refresh refreshPlayer(Player p, ClientInfo c, PlayerState st, boolean force) {
+    /**
+     * {@code channels}: triggered by the client's JEI channel registration. Data a target is still holding for exactly
+     * that moment is sent without waiting for the cooldown (no viewer was restarted for it yet).
+     */
+    private Refresh refreshPlayer(Player p, ClientInfo c, PlayerState st, boolean force, boolean channels) {
         Generation g = current;
-        if (g == null || !p.isOnline()) return Refresh.SKIPPED;
+        if (stopped || g == null || !p.isOnline()) return Refresh.SKIPPED;
         long now = System.currentTimeMillis();
         try {
             boolean lockable = sf.isPresent() && settings.sources().slimefun().lockUnresearched();
             Optional<ProfileView> prof = lockable ? sf.get().profile(p) : Optional.empty();
             if (lockable && prof.isEmpty()) return Refresh.SKIPPED;      // loading: the login data already shows it locked
             int sig = prof.map(ProfileView::signature).orElse(0);
-            boolean changed = st.dirty || sig != st.signature || st.generation != g.id;
+            boolean retry = retryPending(st.pendingSince, now, channels);
+            boolean changed = st.dirty || sig != st.signature || st.generation != g.id || retry;
             if (!force && !changed && !st.recheck) return Refresh.UNCHANGED;
             long cooldown = force ? 1000L : settings.payload().refreshCooldownSeconds() * 1000L;
-            if (now - st.lastRefresh < cooldown) return Refresh.SKIPPED;     // stays pending until the cooldown ends
-            c.syncAllowed = p.hasPermission("slimefuntojei.sync");
+            boolean bypass = bypassCooldown(st.pendingSince, channels);
+            if (!bypass && now - st.lastRefresh < cooldown) return Refresh.SKIPPED;   // stays dirty until the cooldown ends
+            c.syncAllowed = syncAllowed(p);
             Set<String> locked = prof.isPresent() ? lockedSet(prof.get().locks(p), g.lockKeys) : Set.of();
             st.recheck = false;
             if (!force && !changed && locked.equals(st.lastLocked)) return Refresh.UNCHANGED;
             LockView locks = LockView.of(locked);
             Refresh result = Refresh.UNCHANGED;
-            boolean resent = false;
-            for (ClientTarget t : targets) {
-                if (t.skipReason(c) != null) continue;
-                Refresh r = t.refresh(p, c, locks, force);
+            boolean waiting = false;
+            // 1. Fabric JEI first: its refresh restarts the client's recipe viewers with a recipe update ...
+            if (fabric.skipReason(c) == null) {
+                Refresh r = fabric.refresh(p, c, locks, force);
+                result = merge(result, r);
+                waiting = r == Refresh.PENDING;
                 if (r == Refresh.SENT) {
-                    result = Refresh.SENT;
-                    if (t == fabric) resent = true;
-                } else if (r == Refresh.FAILED && result != Refresh.SENT) {
-                    result = Refresh.FAILED;
+                    // 2. ... which REI answers by resending the full recipe book. That happens now, before the recipe-book
+                    // targets refresh, so they add their entries again in this refresh (not one cooldown later).
+                    boolean reset = false;
+                    for (ClientTarget t : targets) {
+                        if (t == fabric || t.skipReason(c) != null) continue;
+                        try {
+                            reset |= t.onRecipesResent(p, c);
+                        } catch (RuntimeException ex) {
+                            warnOnce("resent-" + t.id(), t.id() + ": recipe update follow-up failed: " + ex, ex);
+                        }
+                    }
+                    if (reset) for (ClientTarget t : targets) t.onBookReset(c);
                 }
             }
-            if (resent) for (ClientTarget t : targets) if (t != fabric) t.onRecipesResent(p, c);
+            // 3. every other target
+            for (ClientTarget t : targets) {
+                if (t == fabric || t.skipReason(c) != null) continue;
+                Refresh r = t.refresh(p, c, locks, force);
+                result = merge(result, r);
+                waiting |= r == Refresh.PENDING;
+            }
             st.signature = sig;
             st.dirty = false;
             st.generation = g.id;
             st.lastLocked = locked;
+            st.pendingSince = nextPendingSince(st.pendingSince, waiting, now);
             if (result == Refresh.SENT) {
                 st.lastRefresh = now;
                 if (settings.debug()) log.info("Refreshed " + p.getName() + " (" + c + ")");
@@ -368,6 +567,30 @@ public final class SyncService implements TapCallbacks, Listener {
             st.dirty = false;
             return Refresh.FAILED;
         }
+    }
+
+    /** Overall result of one refresh: SENT over FAILED over PENDING over STORED over the rest. */
+    static Refresh merge(Refresh a, Refresh b) {
+        return rank(b) > rank(a) ? b : a;
+    }
+
+    private static int rank(Refresh r) {
+        return switch (r) {
+            case SENT -> 5;
+            case FAILED -> 4;
+            case PENDING -> 3;
+            case STORED -> 2;
+            case UNCHANGED -> 1;
+            case SKIPPED -> 0;
+        };
+    }
+
+    /** {@code slimefuntojei.sync} of {@code p} (player's / main thread), remembered for the Netty check at the next login. */
+    private boolean syncAllowed(Player p) {
+        boolean allowed = p.hasPermission("slimefuntojei.sync");
+        if (syncPermission.size() >= MAX_REMEMBERED_PERMISSIONS && !syncPermission.containsKey(p.getUniqueId())) syncPermission.clear();
+        syncPermission.put(p.getUniqueId(), allowed);
+        return allowed;
     }
 
     private static Set<String> lockedSet(LockView v, Set<String> keys) {
@@ -391,14 +614,16 @@ public final class SyncService implements TapCallbacks, Listener {
         return out;
     }
 
+    /**
+     * Netty thread, first recipe update of a connection: no Bukkit API here (permissions are not thread-safe and may
+     * still be set up). The player's {@code slimefuntojei.sync} from the previous session decides the login data;
+     * unknown = allowed. The join event and every refresh (player's thread) set the real value.
+     */
     @Override
     public void identified(ClientInfo c) {
-        try {
-            Player p = c.player();
-            c.syncAllowed = p == null || p.hasPermission("slimefuntojei.sync");
-        } catch (RuntimeException ex) {
-            c.syncAllowed = true;
-        }
+        UUID id = c.uuid();
+        Boolean known = id == null ? null : syncPermission.get(id);
+        c.syncAllowed = known == null || known;
         if (settings.debug()) {
             StringBuilder b = new StringBuilder("Client ").append(c).append(':');
             for (ClientTarget t : targets) {
@@ -434,7 +659,7 @@ public final class SyncService implements TapCallbacks, Listener {
 
     @Override
     public void externalRecipeUpdate() {
-        if (externalPending) return;
+        if (stopped || externalPending) return;
         externalPending = true;
         try {
             scheduler.global(() -> scheduleBuild(100L, "server recipes reloaded"));
@@ -456,8 +681,15 @@ public final class SyncService implements TapCallbacks, Listener {
         if (id != null) markDirty(id);
     }
 
+    /** Oldest client protocol that can show a ghost recipe for one of our entries (1.21.2, recipe displays). */
+    static final int GHOST_PROTOCOL = 768;
+
     @Override
     public Object placeRecipe(ClientInfo c, int containerId, int displayId) {
+        // Clients older than 1.21.2 (ViaBackwards): the click is mapped back to our display id, but ViaBackwards drops
+        // every ghost-recipe packet for them (a 1.21.2 recipe display has no legacy recipe id), so nothing is sent.
+        // The click is still swallowed: the server knows no such recipe.
+        if (c.protocol() > 0 && c.protocol() < GHOST_PROTOCOL) return null;
         for (ClientTarget t : targets) {
             Object o = t.placeRecipe(c, containerId, displayId);
             if (o != null) return o;

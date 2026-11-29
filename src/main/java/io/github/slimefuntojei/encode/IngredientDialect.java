@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.encode;
 
 /** How an ingredient that must show a name / lore ({@code Named}) is written. */

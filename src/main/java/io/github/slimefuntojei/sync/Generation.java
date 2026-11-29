@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.sync;
 
 import io.github.slimefuntojei.ids.IdTable;
@@ -23,6 +25,8 @@ public final class Generation {
     public final RecipeSet set;
     public final IdTable nativeIds;
     public final Map<String, Integer> markers;
+    /** The server's enchantment registry keys in network-id order when markers are live (dump sidecars), else empty. */
+    public final List<String> enchantments;
     public final LockView login;
     public final Set<String> lockKeys;
     public final Placeholders placeholders;
@@ -32,10 +36,16 @@ public final class Generation {
 
     public Generation(int id, RecipeSet set, IdTable nativeIds, Map<String, Integer> markers, LockView login,
                       Placeholders placeholders, String reason) {
+        this(id, set, nativeIds, markers, List.of(), login, placeholders, reason);
+    }
+
+    public Generation(int id, RecipeSet set, IdTable nativeIds, Map<String, Integer> markers, List<String> enchantments,
+                      LockView login, Placeholders placeholders, String reason) {
         this.id = id;
         this.set = set;
         this.nativeIds = nativeIds;
         this.markers = Map.copyOf(markers);
+        this.enchantments = markers.isEmpty() || enchantments == null ? List.of() : List.copyOf(enchantments);
         this.login = login;
         this.lockKeys = set.lockKeys();
         this.placeholders = placeholders;

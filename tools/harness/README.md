@@ -2,25 +2,33 @@
 
 Proves, before a release, that the bytes SlimeFunToJEI sends decode exactly as the client of each version decodes
 them. The plugin only sends payloads to client versions listed in `src/main/resources/compat/verified.yml`, and an entry
-may only be added there after the matching check below passed for the release build. See `docs/DESIGN.md` §12.2.
+may only be added there after the matching check passed for the release build. See `docs/DESIGN.md` §12.2.
 
 Nothing here is part of the plugin jar or of the normal Gradle build. Reference jars are downloaded into `refs/`
-(git-ignored) and checked against published checksums; runs write only to `work/` (git-ignored).
+(git-ignored) and checked against published checksums; runs write only to the work folder you pass (`work/` is
+git-ignored).
 
-Only official Mojang jars, loader jars (Fabric API, NeoForge) and the server / ViaVersion / ViaBackwards jars that the
-test servers run are executed. JEI and REI jars are only read (decompiled for reference), never executed.
+Only official Mojang jars, loader classes (Fabric API's framing is re-implemented here, NeoForge's `RecipeContentPayload`
+class is loaded), ASM (to rename obfuscated 1.21.x jars with Mojang's own mappings) and the server / ViaVersion /
+ViaBackwards jars that the test servers run are executed. JEI and REI jars are only read (decompiled for reference),
+never executed.
 
-Layout (✓ = implemented):
+## The harness folders
 
 | folder | check | `verified.yml` key it feeds |
 |---|---|---|
-| `client/` ✓ (Fabric, 26.x) | decode `fabric:recipe_sync` dumps with the client version's real codecs (NeoForge `recipe_content`: `harness/neoforge/`, Forge "+" channels: `harness/forge/`) | `fabric-jei` (`neoforge-jei`: `harness/neoforge/`) |
-| `via/` ✓ | ViaVersion / ViaBackwards `MappingData` per step against both versions' real registries | `via-steps` |
-| `search/` ✓ (pack + markers) | the server's registry loader accepts the generated search-index pack; marker order; payloads with markers decode with the client enchantment registry (registry packet through Via: to do) | `datapack-formats`, `search-markers` |
-| `backwards/` | recipe-book add packets through ViaBackwards 1.21.2→1.21, decoded with 1.21.1 classes | (L path evidence) |
-| `server/` | every reflective member resolves on each Tier-1 server jar; our packets encode as intended with the server's codecs | (server tier evidence) |
+| `tools/harness/client/` (`run.sh`: 26.x; `run-1.21.11.sh`: 1.21.11) | decode `fabric:recipe_sync` (generated, or `/slimefuntojei dump` files) with the client version's real codecs | `fabric-jei` |
+| `tools/harness/via/` | ViaVersion / ViaBackwards `MappingData` per step against both versions' real registries | `via-steps` |
+| `tools/harness/search/` | the server's registry loader accepts the generated search-index pack; marker order; payloads with markers decode with the client enchantment registry | `datapack-formats`, `search-markers` |
+| [`harness/neoforge/`](../../harness/neoforge/README.md) | decode `neoforge:recipe_content` with NeoForge's own payload codec, 1.21.4 – 26.3 | `neoforge-jei` |
+| [`harness/rei/`](../../harness/rei/README.md) | the empty REI display sync with each version's codecs; REI's view of the recipe-book copies | `rei-display-sync` |
+| [`harness/forge/`](../../harness/forge/README.md) | the JEI "+" channels the server announces, as Forge / NeoForge clients read them | ("+" families) |
 
-Inputs come from `/slimefuntojei dump <target> <protocol|player>` (payload bytes plus a JSON sidecar).
+Inputs from a live server come from `/slimefuntojei dump <target> <protocol|player>` (payload bytes plus a JSON
+sidecar). Once the search index is active (the default on 26.x after one restart), the payloads contain marker books:
+pass the server's `<world>/datapacks/slimefuntojei_index` folder with `--pack` (below). The client's enchantment order
+is then taken from the dump's sidecar (`"enchantments"`, written by this version's `dump`), else from `--order <file>`
+(one key per line, e.g. captured by a test client), else from the server's own order.
 
 ## Running
 
@@ -29,30 +37,42 @@ the official jar inside the bundler (`META-INF/versions/<v>/server-<v>.jar`), "l
 `META-INF/libraries` folder. Build the plugin first (`./gradlew build`), then pass `build/classes/java/main`.
 
 ```bash
-# 1. fabric:recipe_sync on one client version (also writes <work>/dumps/registry.tsv for step 2)
+# 1. fabric:recipe_sync on one 26.x client version (also writes <work>/dumps/registry.tsv for step 3)
 client/run.sh <server-26.3.jar> <libraries> build/classes/java/main <work-263> [dump.bin ...]
-# 2. one Via step: forward (newer client) or backwards (older client)
+#    live dumps once the search index is active:
+client/run.sh <server-26.2.jar> <libraries> build/classes/java/main <work-262> \
+    --pack <world>/datapacks/slimefuntojei_index [--order client-enchantments.txt] fabric-jei-776-….bin
+# 2. fabric:recipe_sync on 1.21.11 (renames the obfuscated jar with Mojang's server.txt through harness/neoforge/Remap.java)
+client/run-1.21.11.sh <1.21.11 bundler server.jar> <1.21.11 server.txt> <asm-9.x dir> build/classes/java/main <work-2111> [dump.bin ...]
+# 3. one Via step: forward (newer client) or backwards (older client)
 via/run.sh <viaversion.jar> <viabackwards.jar> build/classes/java/main <work> \
     forward:com.viaversion.viaversion.protocols.v26_2to26_3.Protocol26_2To26_3 \
     <work-262>/dumps/registry.tsv <work-263>/dumps/registry.tsv 776 777 <libraries>
 via/run.sh … backwards:26.3:26.2:com.viaversion.viaversion.protocols.v26_2to26_3.Protocol26_2To26_3 \
     <work-263>/dumps/registry.tsv <work-262>/dumps/registry.tsv 777 776 <libraries>
-# 3. search-index pack + marker payloads on one server version
+# 4. search-index pack + marker payloads on one server version
 search/run.sh <server-26.3.jar> <libraries> build/classes/java/main <work-pack-263>
 ```
 
-## Results (2026-11-29, plugin classes of commit `5c1b0d0`, encoder unchanged since)
+NeoForge, REI and Forge: see the README in each `harness/` folder (`harness/neoforge/run.sh` takes `--pack` / `--order`
+the same way for 26.x dumps).
+
+## Results (2026-11-29, plugin classes of the commit that adds this section)
 
 | check | input | result |
 |---|---|---|
-| client 777 | Mojang 26.3 (`a362163eec5d1612…`) | 1714 vanilla + 7 samples, 5 detail levels, open + locked: all decode, fully consumed; 116 336 / 119 613 bytes at level 0 |
-| client 776 | Mojang 26.2 (`183c0499c5f85557…`) | 1536 + 7 recipes: all decode; 103 081 / 106 358 bytes |
-| client 775 | Mojang 26.1.2 (`4723380bd2a0a020…`) | 1466 + 7 recipes: all decode; 98 639 / 101 916 bytes |
+| client 777 | Mojang 26.3 (`a362163eec5d1612…`) | 1714 vanilla + 8 samples, 7 detail levels, open + locked + mixed: all decode, fully consumed; 116 451 / 120 460 bytes at level 0; compact Locked grid (levels 3+), potion ×4 result valid |
+| client 776 | Mojang 26.2 (`183c0499c5f85557…`) | 1536 + 8 recipes: all decode; 103 196 / 107 205 bytes |
+| client 775 | Mojang 26.1.2 (`4723380bd2a0a020…`) | 1466 + 8 recipes: all decode; 98 754 / 102 763 bytes |
+| client 774 | Mojang 1.21.11 (bundler `f83b8e093865806f…`, renamed with `server.txt`) | 1440 + 8 recipes, 1.21.x wire: all decode at every level; 96 560 / 100 569 bytes |
+| live dump, Fabric 776 | `/slimefuntojei dump fabric-jei 776` of a Purpur 26.2 test server (Slimefun 4) with its live index pack | 1868 recipes decode, 158 marker results, 0 name mismatches |
+| live dump, Fabric 775 | payload captured by a 26.1 test client on a Purpur 26.2 server (Slimefun 5), with the client's enchantment order | 2538 recipes decode, 546 marker results, 0 name mismatches; the 4 potion results of that older build fail as expected (fixed since: `max_stack_size`) |
 | via 775>776, 776>777 | ViaVersion 5.12.3 | 1506 / 1537 items and 110 / 109 components keep their names |
 | via 777>776, 776>775 | ViaBackwards 5.12.3 | 1537 / 1506 items, 109 / 110 components keep their names; items the older client lacks are dropped (121 / 31) |
-| search 101, 107, 121 | Mojang 26.1.2, 26.2, 26.3 | pack found and loaded by the server's own loader; markers apply to no item, sort after the 43 vanilla enchantments; payloads with 4 marker results decode at every level |
-| predecessor equivalence | scratch, not in the repo | 34 422 recipe bodies (26.3 vanilla + samples, wires 774 and 777, with and without markers, 5 levels) byte-identical to the predecessor encoder |
+| via 769 … 775 | ViaVersion / ViaBackwards 5.12.3, registry dumps of `harness/neoforge` | every step both ways: 0 wrong names (see `harness/neoforge/README.md`) |
+| search 101, 107, 121 | Mojang 26.1.2, 26.2, 26.3 | pack found and loaded by the server's own loader; markers apply to no item, sort after the 43 vanilla enchantments; payloads with marker results decode at every level |
 
-Not covered yet: 1.21.11 (774) and older clients (needs Mojang-named 1.21.x classes), NeoForge, the registry data
-packet through Via's registry rewriters (the plugin checks the rewriter rules at runtime instead), JEI's creative-tab
-listing of the marker books.
+Not covered: Fabric 1.21.10 (773; the encoder writes it, but no 1.21.10 decoder exists here, so 773 is not in the
+verified list), search markers inside 1.21.x payloads (not verified, so 1.21.x payloads carry none), the registry data
+packet through Via's registry rewriters (the plugin checks the rewriter rules at runtime instead), and real modded game
+clients (docs/DESIGN.md §12.3).

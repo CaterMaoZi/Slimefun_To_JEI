@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package harness;
 
 import com.google.gson.JsonArray;
@@ -351,6 +353,9 @@ public final class NeoForgeDecode {
                 "machine pair: " + tr);
         DecodedRecipe itemName = open.byId.get("slimefuntojei:sf/item_name");
         check(itemName != null && "Item Name".equals(itemName.resultName), "item_name component: " + itemName);
+        DecodedRecipe milk = open.byId.get("slimefuntojei:sf/christmas_milk");
+        check(milk != null && "minecraft:potion".equals(milk.resultItem) && milk.resultCount == 4,
+                "potion ×4 result is a stack of 4, not an empty slot (max_stack_size): " + milk);
         DecodedRecipe smelt = open.byId.get("minecraft:iron_ingot_from_smelting_raw_iron");
         check(smelt != null && "minecraft:smelting".equals(smelt.type) && "minecraft:iron_ingot".equals(smelt.resultItem), "smelting: " + smelt);
     }
@@ -529,6 +534,10 @@ public final class NeoForgeDecode {
         out.add(new Shapeless("slimefuntojei:sf/item_name", "", Recipe.MISC, List.of(Items.of("minecraft:stone")),
                 new Display("minecraft:stone", 1, Text.legacy("&aItem Name"), true, List.of(), false, null, null, null),
                 null, null, false, Origin.SLIMEFUN));
+        // a result above its base item's stack size (Slimefun's Christmas milk: potion ×4; potions stack to 1)
+        out.add(new Shapeless("slimefuntojei:sf/christmas_milk", "", Recipe.MISC, List.of(Items.of("minecraft:milk_bucket"),
+                Items.of("minecraft:glass_bottle")), sf("CHRISTMAS_MILK", "minecraft:potion", "&6Glass of Milk", null).withCount(4)
+                .withStackLimit(1), Text.legacy("&eCrafted in the Enhanced Crafting Table"), "sf:CHRISTMAS_MILK", false, Origin.SLIMEFUN));
         return out;
     }
 

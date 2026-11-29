@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.net;
 
 import io.github.slimefuntojei.ids.via.ViaPlayers;
@@ -54,7 +56,10 @@ public final class ConnectionTap extends ChannelDuplexHandler {
                     early(ctx);
                     writeBefore(ctx, owner.callbacks.configEnd(info));
                 }
-                else if (k == owner.bookAdd && owner.isReplacingBook(msg)) owner.callbacks.bookReset(info);
+                else if (k == owner.bookAdd && owner.isReplacingBook(msg)) {
+                    // a full book one of our targets sent itself was already reported to every target
+                    if (info.ownBookResets.getAndUpdate(n -> Math.max(0, n - 1)) == 0) owner.callbacks.bookReset(info);
+                }
             } catch (Throwable t) {
                 owner.callbacks.warnOnce("tap-write", "Recipe sync handler failed (nothing extra sent): " + t, t);
             }
@@ -100,11 +105,19 @@ public final class ConnectionTap extends ChannelDuplexHandler {
         }
     }
 
+    /** Minimum time between two ghost-recipe answers of one connection (clicks in between are dropped). */
+    static final long GHOST_INTERVAL_NANOS = 100_000_000L;
+    private long lastGhost = Long.MIN_VALUE;
+
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
         if (msg != null && msg.getClass() == owner.placeRecipe) {
             int[] click = owner.placeRecipe(msg);
             if (click != null && click[1] >= NettyInstaller.DISPLAY_ID_BASE) {
+                // Answered here, before the server's packet limiter: at most one answer per 100 ms per connection.
+                long now = System.nanoTime();
+                if (lastGhost != Long.MIN_VALUE && now - lastGhost < GHOST_INTERVAL_NANOS) return;
+                lastGhost = now;
                 try {
                     Object answer = owner.callbacks.placeRecipe(info, click[0], click[1]);
                     if (answer != null) ctx.channel().writeAndFlush(answer);

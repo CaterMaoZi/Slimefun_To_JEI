@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.encode;
 
 import io.github.slimefuntojei.ids.IdTable;
@@ -22,7 +24,8 @@ import java.util.List;
 /**
  * Encodes one recipe body (without its id and serializer) exactly as the vanilla serializer stream codec of the
  * receiving client decodes it, open and — if lockable — locked. Locked = every grid slot (always a full 3×3 grid) is
- * the <i>Locked</i> cell; the result stays the real item, so the recipe can still be found by searching its name.
+ * the <i>Locked</i> cell (with {@link Detail#compactLock} only the centre one carries the name, the other eight are
+ * plain black wool); the result stays the real item, so the recipe can still be found by searching its name.
  *
  * <p>All numeric ids come from the {@link IdTable} of the client. Anything that cannot be resolved is dropped rather
  * than guessed: an unknown item is removed from an item list (an empty list fails the recipe), an unknown component
@@ -122,7 +125,7 @@ public final class RecipeBodyEncoder {
                 o.writeVarInt(h);
                 o.writeVarInt(w * h);
                 if (locked) {
-                    for (int k = 0; k < Placeholders.SLOTS; k++) ingredient(o, ph.locked(), true);
+                    for (int k = 0; k < Placeholders.SLOTS; k++) lockedCell(o, k);
                 } else {
                     for (Ingr i : s.cells()) {
                         if (i == null) o.writeVarInt(1);   // OPTIONAL_CONTENTS: empty holder set = no ingredient
@@ -139,7 +142,7 @@ public final class RecipeBodyEncoder {
                 result(o, s.result(), s.note(), locked, resultMarker, legacy);
                 if (locked) {
                     o.writeVarInt(Placeholders.SLOTS);
-                    for (int k = 0; k < Placeholders.SLOTS; k++) ingredient(o, ph.locked(), true);
+                    for (int k = 0; k < Placeholders.SLOTS; k++) lockedCell(o, k);
                 } else {
                     o.writeVarInt(s.ingredients().size());
                     for (Ingr i : s.ingredients()) ingredient(o, i, false);
@@ -193,6 +196,12 @@ public final class RecipeBodyEncoder {
     }
 
     // ------------------------------------------------------------------ ingredients
+
+    /** Slot {@code k} (0 … 8) of the Locked grid: the named Locked cell, or (compact) plain wool except the centre. */
+    private void lockedCell(Out o, int k) {
+        if (detail.compactLock() && k != Placeholders.SLOTS / 2) holderSet(o, ph.locked().base());
+        else ingredient(o, ph.locked(), true);
+    }
 
     private void optionalIngredient(Out o, Ingr i) {
         if (i == null) o.writeVarInt(1);
@@ -258,6 +267,7 @@ public final class RecipeBodyEncoder {
         int id = ids.item(marker >= 0 ? BOOK : d.item());
         if (id < 0) throw new IllegalArgumentException("unknown result item " + BOOK);
         int count = Math.max(1, d.count());                // an ItemStack with count 0 is empty = decode error
+        if (marker < 0 && d.overStacked() && c.maxStackSize < 0) count = d.stackLimit();   // cannot raise the limit here
         if (countFirst) {
             o.writeVarInt(count);
             o.writeVarInt(id);
@@ -319,6 +329,11 @@ public final class RecipeBodyEncoder {
         boolean wantProfile = ingredient ? detail.ingredientProfile() : detail.resultProfile();
         if (d.profile() != null && wantProfile && c.profile >= 0 && d.profile().textures() != null) {
             out.add(entry(c.profile, profileBytes(d.profile())));
+        }
+        if (marker < 0 && !ingredient && d.overStacked() && c.maxStackSize >= 0) {
+            // a count above the base item's stack size (potion ×4): the client turns such a result into an empty slot
+            // unless the stack may hold it
+            out.add(entry(c.maxStackSize, new Out().writeVarInt(Math.min(99, d.count())).toByteArray()));
         }
         if (marker >= 0) {
             if (!ingredient && d.count() > 1) {            // MAX_STACK_SIZE (1..99): the book must hold the stack

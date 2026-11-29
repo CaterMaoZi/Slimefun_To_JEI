@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target.rei;
 
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,16 @@ class CopyPlanTest {
         assertArrayEquals(new int[]{1, 2}, p.remove());
         assertArrayEquals(new int[]{1, 3}, p.add());
         assertTrue(CopyPlan.plan(new byte[]{O, L}, new byte[]{O, L}, false).empty());
+    }
+
+    @Test
+    void aRebuildResendsOnlyEntriesWhoseContentChanged() {
+        boolean[] changed = {false, true, false, true};
+        CopyPlan.Plan p = CopyPlan.plan(new byte[]{O, O, L, N}, new byte[]{O, O, L, O}, false, changed);
+        assertArrayEquals(new int[]{1}, p.remove(), "changed and on the client: removed first");
+        assertArrayEquals(new int[]{1, 3}, p.add());
+        assertTrue(CopyPlan.plan(new byte[]{O, L}, new byte[]{O, L}, false, new boolean[]{false, false}).empty(),
+                "an unchanged rebuild sends nothing");
     }
 
     @Test

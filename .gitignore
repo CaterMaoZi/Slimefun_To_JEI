@@ -19,6 +19,8 @@ dumps/
 compat-cache/
 tools/harness/work/
 tools/harness/refs/
+harness/*/work/
+harness/*/refs/
 
 # OS
 .DS_Store

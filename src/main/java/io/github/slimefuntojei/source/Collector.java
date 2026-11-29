@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.source;
 
 import java.util.ArrayList;
@@ -12,6 +14,10 @@ public final class Collector {
 
     public void count(String key) {
         stats.merge(key, 1, Integer::sum);
+    }
+
+    public void count(String key, int n) {
+        stats.merge(key, n, Integer::sum);
     }
 
     public void problem(String p) {

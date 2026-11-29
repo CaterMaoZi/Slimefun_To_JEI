@@ -28,6 +28,9 @@ sources:
     item-recipes: true
     # Machine work: input -> output of every Slimefun machine (AContainer machines, multiblocks, ...).
     machine-recipes: true
+    # Identical machine work of several machines (e.g. Electric Furnace, Electric Furnace II and III) becomes one recipe
+    # that names every machine. It stays locked until the player has researched any of those machines.
+    merge-machine-recipes: true
     # Recipe types whose 3x3 grid is position dependent (sent as shaped 3x3 crafting recipes).
     grid-recipe-types:
       - slimefun:enhanced_crafting_table
@@ -39,7 +42,8 @@ sources:
     unsupported-entries: true
     # Slimefun machine ids whose input -> output pairs are not real inputs (output from nothing): shown as "Not craftable".
     display-only-input-machines: []
-    # Slimefun item ids (wildcard *) and addon plugin names that are never shown.
+    # Slimefun item ids (wildcard *) and addon plugin names that are never shown. Also the way to hide display or
+    # guide-only items an addon registers as visible Slimefun items (they show up as "Not craftable"), e.g. [MYADDON_GUIDE_*].
     exclude-items: []
     exclude-addons: []
     # Recipes the player has not researched (or lacks the permission for) show a 3x3 grid of "Locked" wool;

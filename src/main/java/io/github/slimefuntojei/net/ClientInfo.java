@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.net;
 
 import io.netty.channel.Channel;
@@ -29,6 +31,8 @@ public final class ClientInfo {
     /** Set by the sync service at identification: the player may receive recipe data ({@code slimefuntojei.sync}). */
     public volatile boolean syncAllowed = true;
     final AtomicInteger ownResends = new AtomicInteger();
+    /** Full recipe books a target sent itself and already reported ({@link #expectOwnBookReset}). */
+    final AtomicInteger ownBookResets = new AtomicInteger();
     private final Map<String, Object> state = new ConcurrentHashMap<>();
 
     ClientInfo(ConnectionTap tap, Channel channel) {
@@ -90,6 +94,18 @@ public final class ClientInfo {
      */
     public boolean resendRecipes(java.util.function.Supplier<Object> fresh) {
         return tap.resend(fresh);
+    }
+
+    /**
+     * A target is about to send the player's full recipe book itself and tells the other targets directly; the tap
+     * then does not report that one reset again. {@link #cancelOwnBookReset} if the send failed.
+     */
+    public void expectOwnBookReset() {
+        ownBookResets.incrementAndGet();
+    }
+
+    public void cancelOwnBookReset() {
+        ownBookResets.updateAndGet(n -> Math.max(0, n - 1));
     }
 
     /** Writes {@code packets} to the connection in order (any thread; goes through the normal encoder). */

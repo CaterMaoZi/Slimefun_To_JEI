@@ -11,6 +11,7 @@
 #   harness/rei/run.sh build/classes/java/main /tmp/rei-work 26.3=server-26.3-bundler.jar 1.21.11=1.21.11/server.jar@1.21.11/server.txt
 # Needs JAVA_HOME = Java 25. Executes only the official Mojang jars (and their bundled libraries); REI, Architectury
 # and ViaVersion are never run. Prints "### overall: PASS" only when every check of every version passed.
+# SPDX-License-Identifier: Apache-2.0
 set -uo pipefail
 [ $# -ge 3 ] || { sed -n 2,14p "$0"; exit 2; }
 PLUGIN=$(realpath "$1"); mkdir -p "$2"; WORK=$(realpath "$2"); shift 2
@@ -57,7 +58,7 @@ for spec in "$@"; do
   if [ -z "$mapping" ]; then
     mkdir -p "$WORK/classes/book-$label"
     if "$J/javac" -nowarn -encoding UTF-8 --release 25 -cp "$CP" -d "$WORK/classes/book-$label" \
-        "$H/BookCheck.java" "$ROOT/tools/harness/client/FabricDecode.java" 2>"$WORK/run/$label/book-javac.err"; then
+        "$H/BookCheck.java" "$ROOT/tools/harness/client/FabricDecode.java" "$ROOT/tools/harness/client/LiveRegistry.java" 2>"$WORK/run/$label/book-javac.err"; then
       echo "### $label: recipe-book entries"
       ( cd "$WORK/run/$label" && "$J/java" -Xmx2G -cp "$WORK/classes/book-$label:$CP" harness.rei.BookCheck "$d/server.jar" "$WORK/run/$label" ) \
         2>"$WORK/run/$label/book.err" | tee "$WORK/run/$label/book.log"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package harness;
 
 import com.google.gson.JsonArray;
@@ -49,6 +51,7 @@ import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.item.crafting.ShapedRecipePattern;
 import net.minecraft.world.item.crafting.ShapelessRecipe;
+import net.minecraft.world.item.enchantment.Enchantment;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -83,7 +86,11 @@ import java.util.jar.JarFile;
  * <pre>
  *   gen &lt;server.jar&gt; &lt;outDir&gt;   encode all vanilla recipes of that jar + generic Slimefun-like samples with the
  *                                   plugin encoder (this version's numbering), decode every detail level, write dumps
- *   decode &lt;file&gt;...               decode payload files (e.g. from /slimefuntojei dump fabric-jei 777)
+ *   decode [--server &lt;server.jar&gt;] [--pack &lt;dir&gt;] [--order &lt;file&gt;] &lt;file&gt;...
+ *                                   decode payload files (e.g. from /slimefuntojei dump fabric-jei 777); with --pack
+ *                                   (the server's world/datapacks/slimefuntojei_index) the client enchantment registry
+ *                                   includes the search markers ({@link LiveRegistry}: order from --order, the dump's
+ *                                   JSON sidecar, or the server's own order) and every marker book's name is checked
  *   registry &lt;out.tsv&gt;             item / data component ids of this version (input for the Via check)
  * </pre>
  * Executes only Mojang's server classes and the plugin's pure encoder classes. Never part of the plugin jar.
@@ -104,18 +111,75 @@ public final class FabricDecode {
                 + ", items " + BuiltInRegistries.ITEM.size() + ", data components " + BuiltInRegistries.DATA_COMPONENT_TYPE.size());
         switch (args[0]) {
             case "gen" -> gen(Path.of(args[1]), Path.of(args[2]));
-            case "decode" -> {
-                for (int i = 1; i < args.length; i++) {
-                    byte[] b = Files.readAllBytes(Path.of(args[i]));
-                    OUT.println("== " + args[i] + " (" + b.length + " bytes)");
-                    decode(b).print(10);
-                }
-            }
+            case "decode" -> decodeFiles(Arrays.copyOfRange(args, 1, args.length));
             case "registry" -> registry(Path.of(args[1]));
             default -> throw new IllegalArgumentException(args[0]);
         }
         OUT.println(failures == 0 ? "HARNESS OK" : "HARNESS FAILED: " + failures);
         System.exit(failures == 0 ? 0 : 1);
+    }
+
+    /** {@code decode} mode: options, then payload files. */
+    static void decodeFiles(String[] args) throws Exception {
+        Path server = null, pack = null, order = null;
+        List<Path> files = new ArrayList<>();
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
+                case "--server" -> server = Path.of(args[++i]);
+                case "--pack" -> pack = Path.of(args[++i]);
+                case "--order" -> order = Path.of(args[++i]);
+                default -> files.add(Path.of(args[i]));
+            }
+        }
+        RegistryAccess builtIn = access;
+        for (Path f : files) {
+            byte[] b = Files.readAllBytes(f);
+            OUT.println("== " + f + " (" + b.length + " bytes)");
+            LiveRegistry.Live live = null;
+            if (pack != null) {
+                if (server == null) throw new IllegalArgumentException("--pack needs --server <server.jar>");
+                live = LiveRegistry.build(pack, order, f, server);
+                access = live.access();
+                OUT.println("client enchantment registry: " + live.enchantments().size() + " entries, " + live.markers()
+                        + " markers from the pack (" + live.orderSource() + ")");
+            } else {
+                access = builtIn;
+            }
+            Decoded d = decode(b);
+            d.print(10);
+            summary(d, live);
+        }
+        access = builtIn;
+    }
+
+    /** Live dump summary: what the payload carries, and (with markers) that every marker book shows its item's name. */
+    static void summary(Decoded d, LiveRegistry.Live live) {
+        int server = 0, sf = 0, sfm = 0, sfu = 0, search = 0, marked = 0, badNames = 0, locked = 0;
+        List<String> bad = new ArrayList<>();
+        for (DecodedRecipe r : d.byId.values()) {
+            if (!r.id.startsWith("slimefuntojei:")) server++;
+            else if (r.id.startsWith("slimefuntojei:search/")) search++;
+            else if (r.id.startsWith("slimefuntojei:sfm/")) sfm++;
+            else if (r.id.startsWith("slimefuntojei:sfu/")) sfu++;
+            else sf++;
+            if (!r.ingredientItems.isEmpty() && r.ingredientItems.stream().allMatch("minecraft:black_wool"::equals)) locked++;
+            if (live != null && !r.resultStored.isEmpty()) {
+                marked++;
+                for (String k : r.resultStored) {
+                    Enchantment e = live.enchantments().getValue(Identifier.parse(k));
+                    String desc = e == null ? null : e.description().getString();
+                    if (desc == null || !desc.equals(r.resultName)) {
+                        badNames++;
+                        if (bad.size() < 5) bad.add(k + ": enchantment \"" + desc + "\" vs result \"" + r.resultName + "\"");
+                    }
+                }
+            }
+        }
+        OUT.println("summary: server " + server + ", slimefun " + sf + ", machine work " + sfm + ", not craftable " + sfu
+                + ", search copies " + search + ", locked grids " + locked
+                + (live == null ? "" : ", marker results " + marked + " (name mismatches " + badNames + ")"));
+        for (String s : bad) OUT.println("  MISMATCH " + s);
+        check(badNames == 0, "every marker book is named like its item");
     }
 
     /** Item default components need the data-driven registries (26.x); bound from the vanilla lookup built from code. */
@@ -193,6 +257,12 @@ public final class FabricDecode {
                 spotChecks(dOpen, dLocked);
                 dOpen.print(12);
             }
+            if (Detail.of(level).compactLock()) {
+                DecodedRecipe m = dLocked.byId.get("slimefuntojei:sf/magnet");
+                check(m != null && m.ingredientNames.equals(List.of("Locked")) && m.ingredientItems.size() == 9
+                        && m.ingredientItems.stream().allMatch("minecraft:black_wool"::equals),
+                        "compact Locked grid at level " + level + ": one named cell, nine black wool: " + m);
+            }
         }
         CompiledPayload c = PayloadFormat.FABRIC_RECIPE_SYNC.compile(set, ids, Detail.of(0), SearchOptions.DEFAULT, PH, false);
         Decoded mixed = decode(c.assemble(LockView.of(Set.of("sf:MAGNET"))));
@@ -224,6 +294,9 @@ public final class FabricDecode {
                 "machine pair: " + tr);
         DecodedRecipe itemName = open.byId.get("slimefuntojei:sf/item_name");
         check(itemName != null && "Item Name".equals(itemName.resultName), "item_name component: " + itemName);
+        DecodedRecipe milk = open.byId.get("slimefuntojei:sf/christmas_milk");
+        check(milk != null && "minecraft:potion".equals(milk.resultItem) && milk.resultCount == 4,
+                "potion ×4 result is a valid stack of 4 (max_stack_size): " + milk);
     }
 
     // ------------------------------------------------------------------ model: vanilla recipes of this jar
@@ -394,6 +467,10 @@ public final class FabricDecode {
         out.add(new Shapeless("slimefuntojei:sf/item_name", "", Recipe.MISC, List.of(Items.of("minecraft:stone")),
                 new Display("minecraft:stone", 1, Text.legacy("&aItem Name"), true, List.of(), false, null, null, null),
                 null, null, false, Origin.SLIMEFUN));
+        // a result above its base item's stack size (Slimefun's Christmas milk: potion ×4; potions stack to 1)
+        out.add(new Shapeless("slimefuntojei:sf/christmas_milk", "", Recipe.MISC, List.of(Items.of("minecraft:milk_bucket"),
+                Items.of("minecraft:glass_bottle")), sf("CHRISTMAS_MILK", "minecraft:potion", "&6Glass of Milk", null).withCount(4)
+                .withStackLimit(1), Text.legacy("&eCrafted in the Enhanced Crafting Table"), "sf:CHRISTMAS_MILK", false, Origin.SLIMEFUN));
         return out;
     }
 

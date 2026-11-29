@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.transfer;
 
 import io.github.slimefuntojei.api.RecipeTransferEvent;

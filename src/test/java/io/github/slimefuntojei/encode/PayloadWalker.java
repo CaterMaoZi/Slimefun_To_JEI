@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.encode;
 
 import java.io.ByteArrayInputStream;
@@ -24,7 +26,10 @@ final class PayloadWalker {
     final List<String> lore = new ArrayList<>();
     final List<Integer> resultItems = new ArrayList<>();
     final List<Integer> storedEnchantments = new ArrayList<>();
-    int custom, placeholderSlots, profiles, glints, models;
+    final List<Integer> resultCounts = new ArrayList<>();
+    final List<Integer> maxStacks = new ArrayList<>();
+    /** placeholderSlots: Locked cells with a name (custom ingredient); plainPlaceholderSlots: plain holder sets of it. */
+    int custom, placeholderSlots, plainPlaceholderSlots, profiles, glints, models;
 
     private final Wire wire;
     private final Map<String, Integer> comps;
@@ -121,7 +126,11 @@ final class PayloadWalker {
         }
         int count = v - 1;
         assertTrue(optional ? count >= 0 : count >= 1, "holder set size");
-        for (int k = 0; k < count; k++) assertTrue(in.varInt() > 0, "item id");
+        for (int k = 0; k < count; k++) {
+            int id = in.varInt();
+            assertTrue(id > 0, "item id");
+            if (id == placeholderItem && count == 1) plainPlaceholderSlots++;
+        }
     }
 
     private void result(boolean countFirst) throws IOException {
@@ -129,6 +138,7 @@ final class PayloadWalker {
         int item = countFirst ? b : a, count = countFirst ? a : b;
         assertTrue(item > 0 && count > 0, "item + count");
         resultItems.add(item);
+        resultCounts.add(count);
         patch();
     }
 
@@ -171,7 +181,9 @@ final class PayloadWalker {
                 in.u8();
                 int n = in.varInt();
                 for (int j = 0; j < n; j++) in.varInt();
-            } else if (type == c("rarity") || type == c("max_stack_size")) {
+            } else if (type == c("max_stack_size")) {
+                maxStacks.add(in.varInt());
+            } else if (type == c("rarity")) {
                 in.varInt();
             } else {
                 fail("component " + type);

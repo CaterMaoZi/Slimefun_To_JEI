@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.platform;
 
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
@@ -51,7 +53,21 @@ public final class Scheduler {
 
     /** Runs {@code r} on the entity's region thread; false when the entity is gone. */
     public boolean entity(Entity e, Runnable r) {
-        return e.getScheduler().run(plugin, t -> r.run(), null) != null;
+        return entity(e, r, null);
+    }
+
+    /**
+     * Runs {@code r} on the entity's region thread. {@code retired} runs instead when the entity's scheduler retires the
+     * task (the entity was removed, e.g. a player who died before the task ran); without it a caller that waits for
+     * {@code r} would wait forever. False when the entity is gone already (neither runs then).
+     */
+    public boolean entity(Entity e, Runnable r, Runnable retired) {
+        return e.getScheduler().run(plugin, t -> r.run(), retired) != null;
+    }
+
+    /** {@link #entity(Entity, Runnable, Runnable)} after {@code ticks}. */
+    public boolean entityLater(Entity e, Runnable r, Runnable retired, long ticks) {
+        return e.getScheduler().runDelayed(plugin, t -> r.run(), retired, Math.max(1, ticks)) != null;
     }
 
     private static final java.lang.reflect.Method GLOBAL_TICK = globalTick();

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.target;
 
 import io.github.slimefuntojei.model.LockView;
@@ -13,9 +15,10 @@ import java.util.Map;
  * plug in through the same interface. The sync service calls the build hooks once per {@link Generation}, the Netty
  * hooks for every connection and {@link #refresh} per player when research, permissions or the build change.
  *
- * <p>Threads: {@code prepareMain}, {@code activate}, {@code refresh}, {@code onRecipesResent}, {@code quit} on the
+ * <p>Threads: {@code prepareMain}, {@code activate}, {@code refresh}, {@code onRecipesResent}, {@code detach}, {@code quit} on the
  * main / global region thread (refresh: the player's entity thread on Folia); {@code prepareAsync} on the async
- * scheduler; {@code skipReason}, {@code configEnd}, {@code beforeRecipes}, {@code afterRecipes}, {@code onBookReset}
+ * scheduler; {@code skipReason}, {@code configEnd}, {@code beforeRecipes}, {@code afterRecipes}, {@code onBookReset} (also
+ * called on the player's thread when a target resent the full recipe book itself)
  * and {@code placeRecipe} on the connection's Netty event loop (read immutable data only, never block, never throw).
  */
 public interface ClientTarget {
@@ -77,8 +80,21 @@ public interface ClientTarget {
         return Refresh.SKIPPED;
     }
 
-    /** After another target restarted the client's recipe viewer by resending the recipe update. */
-    default void onRecipesResent(Player p, ClientInfo c) {
+    /**
+     * After another target restarted the client's recipe viewer by resending the recipe update, before the remaining
+     * targets refresh. True when this target sent the player's full recipe book again (every recipe-book entry is gone
+     * on the client then); the sync service tells every target so in the same refresh ({@link #onBookReset}), and the
+     * tap does not report that reset a second time.
+     */
+    default boolean onRecipesResent(Player p, ClientInfo c) {
+        return false;
+    }
+
+    /**
+     * The sync service stops (reload / plugin disable) while {@code p} stays online: remove what this target added to
+     * the client that would otherwise outlive this service (recipe-book entries). Main / global thread.
+     */
+    default void detach(Player p, ClientInfo c) {
     }
 
     /** The player left. */
