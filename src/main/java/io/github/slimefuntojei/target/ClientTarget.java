@@ -85,6 +85,10 @@ public interface ClientTarget {
     default void quit(ClientInfo c) {
     }
 
+    /** The sync service stops (plugin disable or reload): release listeners and tasks the target registered itself. */
+    default void stop() {
+    }
+
     /** Payload a client of {@code protocol} would get for {@code locks}, for {@code /slimefuntojei dump}; null = none. */
     default Dump dump(int protocol, LockView locks) {
         return null;

@@ -11,6 +11,7 @@ import io.github.slimefuntojei.source.slimefun.SlimefunDetector;
 import io.github.slimefuntojei.sync.SyncService;
 import io.github.slimefuntojei.target.forge.ForgeJeiTarget;
 import io.github.slimefuntojei.target.neoforge.NeoForgeJeiTarget;
+import io.github.slimefuntojei.target.rei.ReiTarget;
 import io.github.slimefuntojei.transfer.TransferService;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -86,6 +87,8 @@ public final class SlimeFunToJEI extends JavaPlugin {
         sync.addTarget(new NeoForgeJeiTarget(settings, verified, lang, getLogger(), sync.proxyBlocked(), sync.serverProtocol()));
         sync.addTarget(new ForgeJeiTarget(settings, sync.serverProtocol(),
                 () -> getServer().getPluginManager().isPluginEnabled("ViaBackwards")));
+        sync.addTarget(new ReiTarget(this, settings, getLogger(), sync.proxyBlocked(), sync.serverProtocol(),
+                sync::locksOf, sync::client));
         sync.start();
         transfer = new TransferService(this, settings.transfer(), new NmsRawPayloads(this), slimefun, getLogger());
         try {

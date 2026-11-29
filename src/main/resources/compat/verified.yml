@@ -49,3 +49,12 @@ datapack-formats: [101, 107, 121]
 via-steps: ["775>776", "776>777", "777>776", "776>775",
             "769>770", "770>771", "771>772", "772>773", "773>774", "774>775",
             "770>769", "771>770", "772>771", "773>772", "774>773", "775>774"]
+
+# Empty roughlyenoughitems:sync_displays body (target "rei": keeps REI 18.0.815 / 21.11.816 / 26.x from dropping the
+# recipe-book entries a few seconds after joining) decoded with the client version's own codecs.
+# 2026-11-29, harness/rei/run.sh (SyncCheck) on the official Mojang server jars 26.3, 26.2, 26.1.2 and the obfuscated
+# 1.21.11, 1.21.10, 1.21.8, 1.21.6, 1.21.5, 1.21.4, 1.21.3 jars through Mojang's mapping files: a client without REI
+# discards it (vanilla DiscardedPayload, body consumed); with REI's channel registered as Architectury 12+ does, the
+# SplitPacketTransformer header and REI's DisplaySyncPacket codec read SET / 0 displays / version 0 and consume every
+# byte; REI's own encoder writes the same 12 bytes (report: harness/rei/README.md, "Results").
+rei-display-sync: [768, 769, 770, 771, 772, 773, 774, 775, 776, 777]

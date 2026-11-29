@@ -170,7 +170,10 @@ public final class RecipeBookTarget implements ClientTarget {
         List<Integer> remove = new ArrayList<>();
         List<Object> add = new ArrayList<>();
         if (full) {
-            if (!cleared) for (int i = 0; i < st.sentSize; i++) remove.add(BookNms.BASE_ID + i);
+            // Also after a reset: entries of an earlier refresh may have been queued behind the recipe update that
+            // cleared REI (a Fabric JEI refresh in the same cycle) and arrived after it; REI keeps duplicates, so they
+            // are removed by id first. Removing ids the client does not have changes nothing.
+            for (int i = 0; i < st.sentSize; i++) remove.add(BookNms.BASE_ID + i);
             for (int i = 0; i < n; i++) add.add(now[i] ? pr.locked()[i] : pr.open()[i]);
         } else {
             for (int i = 0; i < n; i++) {

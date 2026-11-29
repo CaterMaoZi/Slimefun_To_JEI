@@ -166,6 +166,13 @@ public final class SyncService implements TapCallbacks, Listener {
             if (t != null) t.cancel();
         }
         HandlerList.unregisterAll(this);
+        for (ClientTarget t : targets) {
+            try {
+                t.stop();
+            } catch (RuntimeException ex) {
+                log.warning(t.id() + ": stop failed: " + ex);
+            }
+        }
         if (netty != null) netty.uninstall();
         netty = null;
         current = null;
