@@ -1,0 +1,15 @@
+# JEI / Forge jars read (never executed) by harness/forge/ChannelCheck.java: <folder under refs> <maven base URL> <path>
+# family: T1 = jei:channel + ordinal, T2 = jei_to_server:*, T3 = jei:* ids, T3_FORGE = jei:* ids on Forge (all ten),
+# FML = Forge 1.20.1 (FML login handshake only, "+" impossible), LOADER = Forge network code
+jei-1.20.1-forge-15.75.0.243     https://maven.blamejared.com  mezz/jei/jei-1.20.1-forge/15.75.0.243/jei-1.20.1-forge-15.75.0.243.jar           FML
+jei-1.20.1-fabric-15.75.0.243    https://maven.blamejared.com  mezz/jei/jei-1.20.1-fabric/15.75.0.243/jei-1.20.1-fabric-15.75.0.243.jar         T1
+jei-1.20.4-forge-17.3.1.5        https://maven.blamejared.com  mezz/jei/jei-1.20.4-forge/17.3.1.5/jei-1.20.4-forge-17.3.1.5.jar                 T1
+jei-1.20.4-neoforge-17.3.1.5     https://maven.blamejared.com  mezz/jei/jei-1.20.4-neoforge/17.3.1.5/jei-1.20.4-neoforge-17.3.1.5.jar           T2
+jei-1.20.6-neoforge-18.0.0.66    https://maven.blamejared.com  mezz/jei/jei-1.20.6-neoforge/18.0.0.66/jei-1.20.6-neoforge-18.0.0.66.jar         T3
+jei-1.21.1-forge-19.76.1.483     https://maven.blamejared.com  mezz/jei/jei-1.21.1-forge/19.76.1.483/jei-1.21.1-forge-19.76.1.483.jar           T3_FORGE
+jei-1.21.1-neoforge-19.76.1.483  https://maven.blamejared.com  mezz/jei/jei-1.21.1-neoforge/19.76.1.483/jei-1.21.1-neoforge-19.76.1.483.jar     T3
+jei-1.21.1-fabric-19.76.1.483    https://maven.blamejared.com  mezz/jei/jei-1.21.1-fabric/19.76.1.483/jei-1.21.1-fabric-19.76.1.483.jar         T3
+jei-1.21.11-neoforge-27.55.0.122 https://maven.blamejared.com  mezz/jei/jei-1.21.11-neoforge/27.55.0.122/jei-1.21.11-neoforge-27.55.0.122.jar   T3
+jei-26.3-neoforge-31.23.0.130    https://maven.blamejared.com  mezz/jei/jei-26.3-neoforge/31.23.0.130/jei-26.3-neoforge-31.23.0.130.jar         T3
+forge-1.20.4-49.2.13-universal   https://maven.minecraftforge.net  net/minecraftforge/forge/1.20.4-49.2.13/forge-1.20.4-49.2.13-universal.jar   LOADER
+forge-1.21.1-52.1.21-universal   https://maven.minecraftforge.net  net/minecraftforge/forge/1.21.1-52.1.21/forge-1.21.1-52.1.21-universal.jar   LOADER

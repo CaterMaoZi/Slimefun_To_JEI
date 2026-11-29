@@ -73,7 +73,8 @@ targets:
     config-phase-register: true
     # Live refresh after research for 1.21.5 clients (protocol 770): early JEI 21.x builds blank JEI on refresh.
     refresh-protocol-770: false
-    # EXPERIMENTAL: item names in ingredient slots through NeoForge custom ingredients. Off: plain items.
+    # EXPERIMENTAL, not available yet (reserved): item names in ingredient slots through NeoForge custom ingredients.
+    # NeoForge clients always get plain items in ingredient slots; names, lore and the machine line are on the results.
     named-ingredients: false
   # Display-only entries in the vanilla recipe book. Also the recipe source for REI on 1.21.2+ and for JEI / REI
   # on clients older than 1.21.2 that join through ViaBackwards (Fabric, Forge and NeoForge alike).

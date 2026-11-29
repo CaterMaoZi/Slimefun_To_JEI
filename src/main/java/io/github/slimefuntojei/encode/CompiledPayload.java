@@ -40,12 +40,12 @@ public final class CompiledPayload {
         this.detail = detail;
         this.markedResults = markedResults;
         this.markedIngredients = markedIngredients;
-        this.worstCase = format.worstCaseSize(this.entries);
+        this.worstCase = format.worstCaseSize(protocol, this.entries);
     }
 
     /** Payload bytes with every recipe whose lock key is locked in {@code locked} replaced by its locked variant. */
     public byte[] assemble(LockView locked) {
-        return format.frame(entries, locked == null ? LockView.NONE : locked);
+        return format.frame(protocol, entries, locked == null ? LockView.NONE : locked);
     }
 
     /** Upper bound of {@link #assemble} for any lock view (each lockable recipe at its larger variant). */

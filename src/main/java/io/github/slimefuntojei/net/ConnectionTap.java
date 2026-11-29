@@ -50,7 +50,10 @@ public final class ConnectionTap extends ChannelDuplexHandler {
                 return;
             }
             try {
-                if (k == owner.finishConfiguration) writeBefore(ctx, owner.callbacks.configEnd(info));
+                if (k == owner.finishConfiguration) {
+                    early(ctx);
+                    writeBefore(ctx, owner.callbacks.configEnd(info));
+                }
                 else if (k == owner.bookAdd && owner.isReplacingBook(msg)) owner.callbacks.bookReset(info);
             } catch (Throwable t) {
                 owner.callbacks.warnOnce("tap-write", "Recipe sync handler failed (nothing extra sent): " + t, t);
@@ -112,6 +115,32 @@ public final class ConnectionTap extends ChannelDuplexHandler {
             }
         }
         super.channelRead(ctx, msg);
+    }
+
+    /**
+     * End of configuration: the brand (the client sends it at the start of configuration) and the client protocol, so
+     * targets can decide on configuration-phase packets. Full identification happens at the first recipe update.
+     */
+    private void early(ChannelHandlerContext ctx) {
+        try {
+            if (info.brand == null) {
+                ChannelHandler conn = ctx.pipeline().get("packet_handler");
+                Object listener = conn == null ? null : Nms.method(conn.getClass(), "getPacketListener").invoke(conn);
+                if (listener != null) {
+                    for (String f : List.of("clientBrand", "playerBrand", "clientBrandName", "brand")) {
+                        Object b = Nms.getOrNull(listener, f);
+                        if (b != null) {
+                            info.brand = b.toString();
+                            break;
+                        }
+                    }
+                }
+            }
+            info.loader = Loader.fromBrand(info.brand);
+            if (info.protocol <= 0) info.protocol = viaProtocol(ctx);
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            owner.callbacks.warnOnce("identify-config", "Could not read the configuration listener: " + ex, null);
+        }
     }
 
     /** Who is this (uuid, name, brand) and which protocol does the client speak. */

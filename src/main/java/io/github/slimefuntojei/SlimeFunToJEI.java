@@ -9,6 +9,8 @@ import io.github.slimefuntojei.platform.ServerShape;
 import io.github.slimefuntojei.source.slimefun.SlimefunBridge;
 import io.github.slimefuntojei.source.slimefun.SlimefunDetector;
 import io.github.slimefuntojei.sync.SyncService;
+import io.github.slimefuntojei.target.forge.ForgeJeiTarget;
+import io.github.slimefuntojei.target.neoforge.NeoForgeJeiTarget;
 import io.github.slimefuntojei.transfer.TransferService;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -81,6 +83,9 @@ public final class SlimeFunToJEI extends JavaPlugin {
             return;
         }
         sync = new SyncService(this, settings, lang, verified, slimefun);
+        sync.addTarget(new NeoForgeJeiTarget(settings, verified, lang, getLogger(), sync.proxyBlocked(), sync.serverProtocol()));
+        sync.addTarget(new ForgeJeiTarget(settings, sync.serverProtocol(),
+                () -> getServer().getPluginManager().isPluginEnabled("ViaBackwards")));
         sync.start();
         transfer = new TransferService(this, settings.transfer(), new NmsRawPayloads(this), slimefun, getLogger());
         try {
@@ -89,7 +94,7 @@ public final class SlimeFunToJEI extends JavaPlugin {
             getLogger().warning("JEI recipe transfer unavailable: " + ex);
             transfer = null;
         }
-        if (verified.fabricJei().isEmpty() && !settings.targets().allowUnverifiedProtocols()) {
+        if (verified.fabricJei().isEmpty() && verified.neoforgeJei().isEmpty() && !settings.targets().allowUnverifiedProtocols()) {
             getLogger().info("This build has no verified JEI payload protocols (compat/verified.yml); JEI payloads stay off "
                     + "until the offline decoder verified them. Recipe-book entries are not affected.");
         }

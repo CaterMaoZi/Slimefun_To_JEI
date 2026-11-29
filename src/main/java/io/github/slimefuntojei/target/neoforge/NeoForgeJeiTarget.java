@@ -1,0 +1,451 @@
+package io.github.slimefuntojei.target.neoforge;
+
+import io.github.slimefuntojei.config.Lang;
+import io.github.slimefuntojei.config.Settings;
+import io.github.slimefuntojei.encode.CompiledPayload;
+import io.github.slimefuntojei.encode.PayloadFormat;
+import io.github.slimefuntojei.encode.SearchOptions;
+import io.github.slimefuntojei.ids.IdTable;
+import io.github.slimefuntojei.ids.IdTables;
+import io.github.slimefuntojei.ids.Verified;
+import io.github.slimefuntojei.model.LockView;
+import io.github.slimefuntojei.net.ClientInfo;
+import io.github.slimefuntojei.platform.Nms;
+import io.github.slimefuntojei.platform.ServerShape;
+import io.github.slimefuntojei.sync.Generation;
+import io.github.slimefuntojei.target.ClientTarget;
+import io.github.slimefuntojei.target.Refresh;
+import org.bukkit.entity.Player;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Logger;
+
+/**
+ * JEI on NeoForge (1.21.4+ / NeoForge 21.4+): {@code neoforge:recipe_content} written immediately before <b>and</b>
+ * immediately after every {@code ClientboundUpdateRecipesPacket} (docs/DESIGN.md §4.8.1, research loaders-jei §4.4).
+ * A NeoForge client on a non-NeoForge server fires an <i>empty</i> {@code RecipesReceivedEvent} for every vanilla recipe
+ * update; the copy before starts JEI with our recipes, the copy after restores them on every JEI start model
+ * (N-0, N-1, N-2a, N-2b). New builds (N-2b) still print one "server does not provide recipes" line per login; players
+ * are told once that it can be ignored ({@code hints.neoforge-sync-warning}).
+ *
+ * <p>Before configuration ends, NeoForge clients get a {@code minecraft:register} with the JEI channels this server
+ * listens on ({@code targets.neoforge-jei.config-phase-register}), so new JEI builds wait for our recipes at login.
+ * A refresh (research, permissions, rebuild) sends the payload followed by a fresh {@code ClientboundUpdateTagsPacket}:
+ * N-1 restarts on tags + recipes, N-2 on the payload alone. 1.21.4 clients (only N-0 builds exist) and, unless
+ * {@code refresh-protocol-770} is set, 1.21.5 clients are never refreshed live, because N-0 clears its synced recipes
+ * on every restart; for them the newest view is remembered and sent at their next login.
+ *
+ * <p>Bytes go only to verified client protocols ({@code compat/verified.yml: neoforge-jei}); numeric item and
+ * component ids are the client's (server registry or Via mapping), recipe serializer and type ids come from
+ * {@code encode.NeoForgeTables}. Ingredients are plain item lists: names appear on results, and a locked recipe shows
+ * plain black wool plus the "Recipe locked" line under the result name.
+ */
+public final class NeoForgeJeiTarget implements ClientTarget {
+
+    public static final String ID = "neoforge-jei";
+    static final String STATE = "neoforge-jei";
+    static final String REGISTER = "minecraft:register";
+    /** Lowest protocol whose JEI builds can print the sync warning (1.21.11, JEI 27.38+). */
+    static final int WARNING_PROTOCOL = 774;
+    /** Remembered lock views of players that cannot be refreshed live (bounded). */
+    static final int MAX_REMEMBERED = 4096;
+
+    /** A built payload for one client protocol. */
+    public record Built(CompiledPayload compiled, byte[] loginBytes, String idSource, String markers, boolean named) {
+    }
+
+    static final class State {
+        volatile byte[] bytes;
+        volatile boolean hinted;
+        volatile long sentAt;
+        volatile int refreshes;
+    }
+
+    private final Settings settings;
+    private final Settings.NeoForgeJei cfg;
+    private final Verified verified;
+    private final Lang lang;
+    private final Logger log;
+    private final boolean proxyBlocked;
+    private final int serverProtocol;
+    private final Set<Integer> allowed;
+    private final TagsPacket tags;
+    private final String tagsProblem;
+    private volatile Map<Integer, Built> active = Map.of();
+    private volatile Map<Integer, String> unavailable = Map.of();
+    private Map<Integer, Built> pending;
+    private Map<Integer, String> pendingOff;
+    private volatile Set<String> lockKeys = Set.of();
+    private volatile byte[] registerBytes;
+    private volatile List<String> registerChannels = List.of();
+    private volatile String status = "not built yet";
+    private final Map<UUID, Set<String>> remembered = new ConcurrentHashMap<>();
+
+    /** {@code proxyBlocked}: proxy mode without Via on this server and {@code network.proxy-without-backend-via: block}. */
+    public NeoForgeJeiTarget(Settings settings, Verified verified, Lang lang, Logger log, boolean proxyBlocked, int serverProtocol) {
+        this.settings = settings;
+        this.cfg = settings.targets().neoforgeJei();
+        this.verified = verified;
+        this.lang = lang;
+        this.log = log;
+        this.proxyBlocked = proxyBlocked;
+        this.serverProtocol = serverProtocol;
+        this.allowed = Collections.unmodifiableSortedSet(new TreeSet<>(computeAllowed()));
+        TagsPacket t = null;
+        String why = null;
+        if (cfg.target().enabled()) {
+            try {
+                t = new TagsPacket();
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+                why = Nms.describe(ex);
+            }
+        }
+        tags = t;
+        tagsProblem = why;
+    }
+
+    @Override
+    public String id() {
+        return ID;
+    }
+
+    @Override
+    public boolean enabled() {
+        return cfg.target().enabled() && !proxyBlocked;
+    }
+
+    /** Client protocols this target may send to: verified (or every encodable one with the unsafe override) ∩ configured. */
+    public Set<Integer> allowedProtocols() {
+        return allowed;
+    }
+
+    private Set<Integer> computeAllowed() {
+        Set<Integer> base = new TreeSet<>();
+        if (settings.targets().allowUnverifiedProtocols()) {
+            for (int p = 700; p < 1000; p++) if (PayloadFormat.NEOFORGE_RECIPE_CONTENT.supports(p)) base.add(p);
+        } else {
+            for (int p : verified.neoforgeJei()) if (PayloadFormat.NEOFORGE_RECIPE_CONTENT.supports(p)) base.add(p);
+        }
+        return cfg.target().select(base);
+    }
+
+    /**
+     * Named ingredients ({@code neoforge:components} custom ingredients) for {@code protocol}. Not available in this
+     * build: the encoding needs the client's ingredient-type registry id, which depends on the client's other mods, and
+     * cannot be proven offline without a NeoForge runtime. Plain items are always used; the setting is reported.
+     */
+    boolean named(int protocol) {
+        return false;
+    }
+
+    /** Live refresh possible for this protocol (N-0 builds clear their recipes on every restart). */
+    boolean refreshable(int protocol) {
+        if (protocol <= 769) return false;
+        return protocol != 770 || cfg.refreshProtocol770();
+    }
+
+    @Override
+    public String status() {
+        if (!cfg.target().enabled()) return "off: targets.neoforge-jei.enabled is false";
+        if (proxyBlocked) return "off: proxy mode without ViaVersion on this server";
+        return status;
+    }
+
+    @Override
+    public String skipReason(ClientInfo c) {
+        if (!enabled()) return "target off";
+        if (!c.syncAllowed) return "no permission slimefuntojei.sync";
+        if (c.bedrock()) return "Bedrock player";
+        if (!cfg.target().brandMatches(c.brand())) return "brand " + c.brand();
+        if (!allowedProtocols().contains(c.protocol())) {
+            if (c.protocol() > 0 && c.protocol() < io.github.slimefuntojei.encode.NeoForgeTables.MIN_PROTOCOL) {
+                return "protocol " + c.protocol() + ": JEI reads the recipe-book entries (through ViaBackwards)";
+            }
+            return "protocol " + c.protocol() + " not verified";
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ build
+
+    @Override
+    public void prepareAsync(Generation g) {
+        Map<Integer, Built> out = new LinkedHashMap<>();
+        Map<Integer, String> off = new LinkedHashMap<>();
+        if (enabled()) {
+            boolean unsafe = settings.targets().allowUnverifiedProtocols();
+            SearchOptions search = new SearchOptions(settings.searchIndex().realResults());
+            for (int proto : allowedProtocols()) {
+                try {
+                    IdTables.Result r = IdTables.forClient(proto, g.nativeIds, settings.network().maxViaSteps(),
+                            verified.viaSteps(), unsafe);
+                    if (r.table() == null) {
+                        off.put(proto, r.reason());
+                        continue;
+                    }
+                    IdTable ids = r.table();
+                    String markers = "none";
+                    if (!g.markers.isEmpty()) {
+                        String problem = !unsafe && !verified.searchMarkers().contains(proto) ? "markers not verified for " + proto
+                                : IdTables.markerOrderProblem(serverProtocol, proto);
+                        if (problem == null) {
+                            ids = ids.withEnchantments(g.markers);
+                            markers = "on";
+                        } else {
+                            markers = "off (" + problem + ")";
+                        }
+                    }
+                    boolean named = named(proto);
+                    CompiledPayload c = PayloadFormat.NEOFORGE_RECIPE_CONTENT.compileWithin(g.set, ids, search, g.placeholders,
+                            named, settings.payload().maxBytes());
+                    byte[] login = c.assemble(g.login);
+                    out.put(proto, new Built(c, login, ids.source(), markers, named));
+                    String line = String.format(Locale.ROOT,
+                            "neoforge-jei protocol %d (%s): %d recipes %s, detail %d, %d bytes per copy for a new player (max %d), "
+                                    + "%d skipped, ingredients %s, markers %s (%d results)%s",
+                            proto, ids.source(), c.recipes(), c.counts(), c.detail().level(), login.length, c.worstCaseSize(),
+                            c.skipped(), named ? "named" : "plain", markers, c.markedResults(),
+                            refreshable(proto) ? "" : ", no live refresh (new data at the next login)");
+                    g.line(line);
+                    log.info(line);
+                    if (c.skipped() > 0) log.info("neoforge-jei protocol " + proto + " first skipped: "
+                            + c.problems().subList(0, Math.min(5, c.problems().size())));
+                } catch (RuntimeException | LinkageError ex) {
+                    off.put(proto, ex.toString());
+                }
+            }
+            for (Map.Entry<Integer, String> e : off.entrySet()) {
+                String line = "neoforge-jei protocol " + e.getKey() + ": no payload (" + e.getValue() + ")";
+                g.line(line);
+                log.info(line);
+            }
+        }
+        synchronized (this) {
+            pending = out;
+            pendingOff = off;
+        }
+    }
+
+    @Override
+    public void activate(Generation g) {
+        synchronized (this) {
+            if (pending != null) {
+                active = Map.copyOf(pending);
+                unavailable = Map.copyOf(pendingOff);
+                lockKeys = g.lockKeys;
+                remembered.clear();                       // lock keys of the old generation
+            }
+            pending = null;
+            pendingOff = null;
+        }
+        if (!enabled()) return;
+        try {
+            List<String> ch = ConfigRegister.jeiChannels(org.bukkit.Bukkit.getMessenger().getIncomingChannels());
+            registerChannels = ch;
+            registerBytes = ConfigRegister.payload(ch);
+        } catch (RuntimeException | LinkageError ex) {
+            registerChannels = List.of();
+            registerBytes = null;
+        }
+        StringBuilder s = new StringBuilder();
+        if (active.isEmpty()) {
+            s.append(allowedProtocols().isEmpty() ? "on, but no verified client protocol in this build (compat/verified.yml)"
+                    : "on, no payload built: " + unavailable);
+        } else {
+            s.append("on: protocols ").append(active.keySet());
+            if (!unavailable.isEmpty()) s.append(", unavailable ").append(unavailable.keySet());
+        }
+        if (tags == null) s.append("; live refresh off (").append(tagsProblem).append(')');
+        if (cfg.namedIngredients()) s.append("; named-ingredients is not available in this build (plain items are sent)");
+        if (cfg.configPhaseRegister()) {
+            s.append(registerBytes == null ? "; no JEI channels to announce at login (transfer off)"
+                    : "; announces " + registerChannels.size() + " JEI channels at login");
+        }
+        status = s.toString();
+    }
+
+    // ------------------------------------------------------------------ netty
+
+    @Override
+    public List<Object> configEnd(ClientInfo c) {
+        if (!enabled() || !cfg.configPhaseRegister()) return List.of();
+        byte[] reg = registerBytes;
+        if (reg == null || c.bedrock() || !cfg.target().brandMatches(c.brand())) return List.of();
+        if (!active.containsKey(c.protocol())) return List.of();   // nothing will be sent to this client version
+        try {
+            return List.of(ServerShape.get().customPayload(REGISTER, reg));
+        } catch (ReflectiveOperationException ex) {
+            return List.of();
+        }
+    }
+
+    @Override
+    public List<Object> beforeRecipes(ClientInfo c, boolean first) {
+        return payload(c);
+    }
+
+    @Override
+    public List<Object> afterRecipes(ClientInfo c, boolean first) {
+        return payload(c);
+    }
+
+    /** The current bytes of this connection as a fresh packet (Netty thread; also used before the first refresh). */
+    private List<Object> payload(ClientInfo c) {
+        if (skipReason(c) != null) return List.of();
+        Built b = active.get(c.protocol());
+        if (b == null) return List.of();
+        State st = c.state(STATE, State::new);
+        byte[] bytes = st.bytes;
+        if (bytes == null) {
+            bytes = loginBytes(c, b);
+            st.bytes = bytes;
+        }
+        try {
+            return List.of(ServerShape.get().customPayload(PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel(), bytes));
+        } catch (ReflectiveOperationException ex) {
+            return List.of();
+        }
+    }
+
+    /** Login bytes: the "before profile" view, or the remembered view of a player that cannot be refreshed live. */
+    private byte[] loginBytes(ClientInfo c, Built b) {
+        UUID id = c.uuid();
+        Set<String> locked = id == null || refreshable(c.protocol()) ? null : remembered.get(id);
+        if (locked == null) return b.loginBytes();
+        byte[] bytes = b.compiled().assemble(LockView.of(locked));
+        return bytes.length <= settings.payload().maxBytes() ? bytes : b.loginBytes();
+    }
+
+    // ------------------------------------------------------------------ refresh
+
+    @Override
+    public Refresh refresh(Player p, ClientInfo c, LockView locks, boolean force) {
+        if (skipReason(c) != null) return Refresh.SKIPPED;
+        Built b = active.get(c.protocol());
+        if (b == null) return Refresh.SKIPPED;
+        State st = c.state(STATE, State::new);
+        hint(p, c, st);
+        byte[] bytes = b.compiled().assemble(locks);
+        if (bytes.length > settings.payload().maxBytes()) {
+            log.warning("neoforge-jei payload of " + bytes.length + " bytes exceeds payload.max-bytes; not sent to " + p.getName());
+            return Refresh.FAILED;
+        }
+        if (!force && Arrays.equals(bytes, st.bytes)) return Refresh.UNCHANGED;
+        st.bytes = bytes;
+        if (!refreshable(c.protocol())) {
+            remember(p.getUniqueId(), locks);
+            return Refresh.STORED;
+        }
+        if (tags == null || (!force && !jeiMaybePresent(p))) return Refresh.STORED;
+        try {
+            Object payload = ServerShape.get().customPayload(PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel(), bytes);
+            c.write(List.of(payload, tags.fresh()));
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            log.warning("neoforge-jei refresh for " + p.getName() + " failed: " + Nms.describe(ex));
+            return Refresh.FAILED;
+        }
+        st.sentAt = System.currentTimeMillis();
+        st.refreshes++;
+        if (settings.debug()) log.info("neoforge-jei refresh for " + p.getName() + " (" + bytes.length + " bytes + tags)");
+        return Refresh.SENT;
+    }
+
+    private void remember(UUID id, LockView locks) {
+        Set<String> locked = new HashSet<>();
+        for (String k : lockKeys) if (locks.locked(k)) locked.add(k);
+        if (remembered.size() >= MAX_REMEMBERED && !remembered.containsKey(id)) {
+            var it = remembered.keySet().iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            }
+        }
+        remembered.put(id, Set.copyOf(locked));
+    }
+
+    /** One chat line per login for NeoForge clients whose JEI build may print the sync warning. */
+    private void hint(Player p, ClientInfo c, State st) {
+        if (st.hinted || !settings.hints().neoforgeSyncWarning() || c.protocol() < WARNING_PROTOCOL) return;
+        if (!jeiKnownPresent(p)) return;
+        st.hinted = true;
+        try {
+            lang.send(p, "hint.neoforge-sync-warning");
+        } catch (RuntimeException ex) {
+            log.fine("hint not sent: " + ex);
+        }
+    }
+
+    /**
+     * False only when the client announced its play channels and none is JEI's. NeoForge announces them at the end of
+     * configuration; if the server did not keep that list (unknown = empty) a refresh is sent anyway: it costs one
+     * payload, and a NeoForge client without JEI just stores it.
+     */
+    static boolean jeiMaybePresent(Player p) {
+        try {
+            Set<String> ch = p.getListeningPluginChannels();
+            if (ch.isEmpty()) return true;
+            for (String s : ch) if (s.startsWith("jei:")) return true;
+            return false;
+        } catch (RuntimeException ex) {
+            return true;
+        }
+    }
+
+    /** The client announced a JEI channel. */
+    static boolean jeiKnownPresent(Player p) {
+        try {
+            for (String s : p.getListeningPluginChannels()) if (s.startsWith("jei:")) return true;
+        } catch (RuntimeException ignored) {
+            // unknown
+        }
+        return false;
+    }
+
+    /** Bytes last given to this client (0 = none). */
+    public int sentBytes(ClientInfo c) {
+        State st = c.stateOrNull(STATE);
+        return st == null || st.bytes == null ? 0 : st.bytes.length;
+    }
+
+    @Override
+    public Dump dump(int protocol, LockView locks) {
+        Built b = active.get(protocol);
+        if (b == null) return null;
+        byte[] bytes = b.compiled().assemble(locks);
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("target", ID);
+        meta.put("channel", PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel());
+        meta.put("clientProtocol", protocol);
+        meta.put("serverProtocol", serverProtocol);
+        meta.put("idSource", b.idSource());
+        meta.put("detail", b.compiled().detail().level());
+        meta.put("recipes", b.compiled().recipes());
+        meta.put("skipped", b.compiled().skipped());
+        meta.put("counts", b.compiled().counts());
+        meta.put("ingredients", b.named() ? "named" : "plain");
+        meta.put("markers", b.markers());
+        meta.put("markedResults", b.compiled().markedResults());
+        meta.put("liveRefresh", refreshable(protocol));
+        return new Dump(PayloadFormat.NEOFORGE_RECIPE_CONTENT.channel(), bytes, meta);
+    }
+
+    public Map<Integer, Built> active() {
+        return active;
+    }
+
+    /** Channels announced in the configuration phase (for the status / player commands). */
+    public List<String> registerChannels() {
+        return new ArrayList<>(registerChannels);
+    }
+}

@@ -55,6 +55,52 @@ public final class JeiTransferCodec {
         return decode(data, JeiChannels.counted(channel), JeiChannels.withResult(channel));
     }
 
+    /**
+     * One T1 packet ({@code jei:channel} / {@code jei:recipe_transfer_result_channel}): the {@code PacketIdServer}
+     * ordinal byte, then the packet body. {@code request} is null for cheat packets (their bodies are never read).
+     */
+    public record T1Packet(int ordinal, Request request) {
+        public boolean cheat() {
+            return request == null;
+        }
+    }
+
+    /** T1: ordinal byte + body; unknown ordinals and malformed transfer bodies throw {@link IllegalArgumentException}. */
+    public static T1Packet decodeT1(byte[] data) {
+        if (data == null || data.length < 1 || data.length > MAX_PAYLOAD) throw new IllegalArgumentException("payload size");
+        int ordinal = data[0];
+        if (JeiChannels.isT1Cheat(ordinal)) return new T1Packet(ordinal, null);
+        if (!JeiChannels.isT1Transfer(ordinal)) throw new IllegalArgumentException("unknown JEI packet id " + ordinal);
+        boolean counted = ordinal == JeiChannels.T1_TRANSFER_COUNTED || ordinal == JeiChannels.T1_TRANSFER_COUNTED_RESULT;
+        boolean result = ordinal == JeiChannels.T1_TRANSFER_RESULT || ordinal == JeiChannels.T1_TRANSFER_COUNTED_RESULT;
+        return new T1Packet(ordinal, decode(java.util.Arrays.copyOfRange(data, 1, data.length), counted, result));
+    }
+
+    /** T2 ({@code jei_to_server:recipe_transfer}): body without ordinal, never counted, no result. */
+    public static Request decodeT2(String channel, byte[] data) {
+        if (!JeiChannels.T2_TRANSFER.equals(channel)) throw new IllegalArgumentException("not a transfer channel: " + channel);
+        return decode(data, false, false);
+    }
+
+    /** T1 transfer result on {@code jei:recipe_transfer_result_channel}: ordinal 1, VarInt transferId, bool success. */
+    public static byte[] t1ResultPayload(int transferId, boolean success) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(7);
+        out.write(JeiChannels.T1_OUT_TRANSFER_RESULT);
+        writeVarint(out, transferId);
+        out.write(success ? 1 : 0);
+        return out.toByteArray();
+    }
+
+    /** T1 cheat permission on {@code jei:channel}: ordinal 0, bool hasPermission = false. */
+    public static byte[] t1CheatDenied() {
+        return new byte[]{(byte) JeiChannels.T1_OUT_CHEAT_PERMISSION, 0};
+    }
+
+    /** T2 {@code jei_to_client:cheat_permission}: bool hasPermission = false. */
+    public static byte[] t2CheatDenied() {
+        return new byte[]{0};
+    }
+
     /** {@code jei:recipe_transfer_result}: VarInt transferId, bool success. */
     public static byte[] resultPayload(int transferId, boolean success) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(6);

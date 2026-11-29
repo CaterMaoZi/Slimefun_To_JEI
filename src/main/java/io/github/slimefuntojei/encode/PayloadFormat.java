@@ -18,9 +18,8 @@ import java.util.Set;
  * Custom-payload formats that carry recipes: channel, the client protocols whose recipe wire layout the encoder
  * knows, and the framing around the shared recipe bodies.
  *
- * <p>Extension point: the NeoForge target adds {@code NEOFORGE_RECIPE_CONTENT("neoforge:recipe_content")} here
- * (type set header, numeric serializer ids from a fixed per-protocol table, {@link IngredientDialect#PLAIN} or
- * {@link IngredientDialect#NEOFORGE_COMPONENTS}); the recipe bodies are byte-identical to the Fabric ones.
+ * <p>{@link #FABRIC_RECIPE_SYNC} and {@link #NEOFORGE_RECIPE_CONTENT} share the recipe bodies
+ * ({@link RecipeBodyEncoder}); only the framing and the ingredient dialect differ.
  */
 public enum PayloadFormat {
 
@@ -36,7 +35,7 @@ public enum PayloadFormat {
         }
 
         @Override
-        byte[] frame(List<CompiledPayload.Entry> entries, LockView locked) {
+        byte[] frame(int protocol, List<CompiledPayload.Entry> entries, LockView locked) {
             Map<String, List<CompiledPayload.Entry>> groups = groups(entries);
             Out out = new Out(1 << 16);
             out.writeVarInt(groups.size());
@@ -52,13 +51,62 @@ public enum PayloadFormat {
         }
 
         @Override
-        int worstCaseSize(List<CompiledPayload.Entry> entries) {
+        int worstCaseSize(int protocol, List<CompiledPayload.Entry> entries) {
             int n = 5;
             for (Map.Entry<String, List<CompiledPayload.Entry>> g : groups(entries).entrySet()) {
                 n += Out.utf(g.getKey()).length + 5;
                 for (CompiledPayload.Entry e : g.getValue()) {
                     n += Out.utf(e.id()).length + Math.max(e.open().length, e.locked() == null ? 0 : e.locked().length);
                 }
+            }
+            return n;
+        }
+    },
+
+    /**
+     * NeoForge {@code neoforge:recipe_content} (NeoForge 21.4 / 1.21.4 → 26.3): {@code VarInt nTypes, nTypes × VarInt
+     * recipeTypeId} (a set; never empty), then {@code VarInt nRecipes} and per recipe {@code utf recipeId, VarInt
+     * serializerId, body} ({@code RecipeHolder.STREAM_CODEC}). Serializer and type ids are the client's numbers from
+     * {@link NeoForgeTables}. Unlike Fabric there is no "skip unknown" path: any wrong number disconnects the client.
+     * Ingredients are plain item lists ({@link IngredientDialect#PLAIN}); {@link IngredientDialect#NEOFORGE_COMPONENTS}
+     * only where the named-ingredient encoding was verified.
+     */
+    NEOFORGE_RECIPE_CONTENT("neoforge:recipe_content", NeoForgeTables.MIN_PROTOCOL, NeoForgeTables.MAX_PROTOCOL) {
+        @Override
+        IngredientDialect dialect(boolean namedIngredients) {
+            return namedIngredients ? IngredientDialect.NEOFORGE_COMPONENTS : IngredientDialect.PLAIN;
+        }
+
+        @Override
+        void check(int protocol, Recipe r) {
+            if (NeoForgeTables.serializerId(protocol, r.serializer()) < 0 || NeoForgeTables.typeOf(r.serializer()) == null
+                    || NeoForgeTables.recipeTypeId(protocol, NeoForgeTables.typeOf(r.serializer())) < 0) {
+                throw new IllegalArgumentException("no NeoForge serializer / type id for " + r.serializer() + " on " + protocol);
+            }
+        }
+
+        @Override
+        byte[] frame(int protocol, List<CompiledPayload.Entry> entries, LockView locked) {
+            Out out = new Out(1 << 16);
+            List<String> types = NeoForgeTables.syncedTypes(protocol);
+            out.writeVarInt(types.size());
+            for (String t : types) out.writeVarInt(NeoForgeTables.recipeTypeId(protocol, t));
+            out.writeVarInt(entries.size());
+            for (List<CompiledPayload.Entry> g : groups(entries).values()) {
+                for (CompiledPayload.Entry e : g) {
+                    out.writeUtf(e.id());
+                    out.writeVarInt(NeoForgeTables.serializerId(protocol, e.serializer()));
+                    out.writeBytes(e.lockable() && locked.locked(e.lockKey()) ? e.locked() : e.open());
+                }
+            }
+            return out.toByteArray();
+        }
+
+        @Override
+        int worstCaseSize(int protocol, List<CompiledPayload.Entry> entries) {
+            int n = 5 + 5 * NeoForgeTables.syncedTypes(protocol).size() + 5;
+            for (CompiledPayload.Entry e : entries) {
+                n += Out.utf(e.id()).length + 5 + Math.max(e.open().length, e.locked() == null ? 0 : e.locked().length);
             }
             return n;
         }
@@ -93,9 +141,13 @@ public enum PayloadFormat {
 
     abstract IngredientDialect dialect(boolean namedIngredients);
 
-    abstract byte[] frame(List<CompiledPayload.Entry> entries, LockView locked);
+    /** Throws {@link IllegalArgumentException} when this format cannot carry {@code r} for {@code protocol}. */
+    void check(int protocol, Recipe r) {
+    }
 
-    abstract int worstCaseSize(List<CompiledPayload.Entry> entries);
+    abstract byte[] frame(int protocol, List<CompiledPayload.Entry> entries, LockView locked);
+
+    abstract int worstCaseSize(int protocol, List<CompiledPayload.Entry> entries);
 
     static Map<String, List<CompiledPayload.Entry>> groups(List<CompiledPayload.Entry> entries) {
         Map<String, List<CompiledPayload.Entry>> g = new LinkedHashMap<>();
@@ -127,6 +179,7 @@ public enum PayloadFormat {
             if (r instanceof Shapeless sl && sl.optional() && !d.optionalRecipes()) continue;
             try {
                 if (!SERIALIZERS.contains(r.serializer())) throw new IllegalArgumentException("unsupported serializer " + r.serializer());
+                check(ids.protocol(), r);
                 if (!written.add(r.id())) throw new IllegalArgumentException("duplicate id");
                 int mk = enc.marker(r.result());
                 List<CompiledPayload.Entry> made = new ArrayList<>(2);

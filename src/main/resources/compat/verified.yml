@@ -15,9 +15,15 @@ format: 1
 # not been decoded by this harness (needs Mojang-named 1.21.11 classes): not listed.
 fabric-jei: [775, 776, 777]
 
-# neoforge:recipe_content body decoded with the client version's vanilla codecs and the numeric
-# serializer / recipe-type tables of encode.NeoForgeTables.
-neoforge-jei: []
+# neoforge:recipe_content decoded with NeoForge's own RecipeContentPayload.STREAM_CODEC (from the NeoForge universal jar
+# of that version) on the official Mojang server jar of the client version (1.21.x remapped with Mojang's mappings):
+# encode.NeoForgeTables equal to the client's recipe_serializer / recipe_type registries entry by entry, all vanilla
+# recipes of each jar + samples, every detail level, open / all locked / mixed, fully consumed, display() of every recipe,
+# locked grid, not-craftable grid, machine line and locked line as intended (report: harness/neoforge/README.md, "Results").
+# 2026-11-29, harness/neoforge/run-all.sh: 1.21.4 / NeoForge 21.4.161 (769, login only: JEI 20.x never refreshes live),
+# 1.21.5 / 21.5.101 (770), 1.21.8 / 21.8.57 (772), 1.21.10 / 21.10.64 (773), 1.21.11 / 21.11.48 (774),
+# 26.1.2 / 26.1.2.130 (775), 26.2 / 26.2.0.95 (776), 26.3 / 26.3.0.118 (777). 771 (1.21.6) has no NeoForge JEI build.
+neoforge-jei: [769, 770, 772, 773, 774, 775, 776, 777]
 
 # NeoForge custom ingredient ids (targets.neoforge-jei.named-ingredients) verified for these client protocols.
 neoforge-named-ingredients: []
@@ -37,4 +43,9 @@ datapack-formats: [101, 107, 121]
 # data-component mappings matched the real registries of both versions by name.
 # 2026-11-29, tools/harness/via/run.sh with ViaVersion 5.12.3 (sha256 f7ee2e4f5bc9fd3f…) and ViaBackwards 5.12.3
 # (e1352dd090d6895c…): every mapped item / component keeps its name, nothing the client knows is dropped.
-via-steps: ["775>776", "776>777", "777>776", "776>775"]
+# 2026-11-29, tools/harness/via/run.sh with the registry dumps of harness/neoforge (official 1.21.4 - 1.21.11 jars):
+# 769>770 … 774>775 forward and 770>769 … 775>774 backwards, every step 0 wrong names (items the older client lacks are
+# dropped: 11 / 19 / 1 / 73 / 17 / 1).
+via-steps: ["775>776", "776>777", "777>776", "776>775",
+            "769>770", "770>771", "771>772", "772>773", "773>774", "774>775",
+            "770>769", "771>770", "772>771", "773>772", "774>773", "775>774"]

@@ -25,11 +25,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 /**
- * JEI's "+" button (recipe transfer) without JEI on the server, T3 family (JEI 18.x+ on Fabric / NeoForge).
- * Registering JEI's serverbound channels makes JEI believe the server has JEI; transfers are then decoded strictly,
- * checked ({@code slimefuntojei.transfer}, cooldown, {@link RecipeTransferEvent}) and applied conservingly on the
- * player's thread. Cheat packets (give, delete, set hotbar, cheat mode) are never acted upon — also not for operators —
- * and are answered with "no cheat permission" plus an inventory resync.
+ * JEI's "+" button (recipe transfer) without JEI on the server, for every JEI channel family ({@link JeiChannels}):
+ * T1 ({@code jei:channel} + ordinal: JEI 15.x Fabric 1.20.1, JEI 17.x Forge 1.20.4), T2 ({@code jei_to_server:*}: JEI
+ * 17.x NeoForge 1.20.4), T3 ({@code jei:*}: JEI 18.x+ on Fabric / NeoForge) and T3-Forge (JEI 19.x Forge 1.21.1, all ten
+ * ids announced). Registering JEI's serverbound channels makes JEI believe the server has JEI; transfers are then
+ * decoded strictly, checked ({@code slimefuntojei.transfer}, cooldown, {@link RecipeTransferEvent}) and applied
+ * conservingly on the player's thread. Every with-result packet is answered in its family's format. Cheat packets
+ * (give, delete, set hotbar, cheat mode) are never acted upon — also not for operators — and are answered with "no
+ * cheat permission" (in the family's format) plus an inventory resync.
  */
 public final class TransferService implements PluginMessageListener, Listener {
 
@@ -59,8 +62,20 @@ public final class TransferService implements PluginMessageListener, Listener {
     public void start() {
         if (!cfg.enabled()) return;
         Messenger m = Bukkit.getMessenger();
-        for (String ch : JeiChannels.T3_INCOMING) m.registerIncomingPluginChannel(plugin, ch, this);
-        for (String ch : JeiChannels.T3_OUTGOING) m.registerOutgoingPluginChannel(plugin, ch);
+        for (String ch : JeiChannels.allIncoming()) {
+            try {
+                m.registerIncomingPluginChannel(plugin, ch, this);
+            } catch (RuntimeException ex) {
+                warnOnce("register:" + ch, "Could not listen on " + ch + ": " + ex);
+            }
+        }
+        for (String ch : JeiChannels.allOutgoing()) {
+            try {
+                m.registerOutgoingPluginChannel(plugin, ch);
+            } catch (RuntimeException ex) {
+                warnOnce("register-out:" + ch, "Could not send on " + ch + ": " + ex);
+            }
+        }
         Bukkit.getPluginManager().registerEvents(this, plugin);
         running = true;
         // Players already online (plugin enabled later) learn the new channels now; new players get them at join.
@@ -78,8 +93,20 @@ public final class TransferService implements PluginMessageListener, Listener {
         if (!running) return;
         running = false;
         Messenger m = Bukkit.getMessenger();
-        for (String ch : JeiChannels.T3_INCOMING) m.unregisterIncomingPluginChannel(plugin, ch, this);
-        for (String ch : JeiChannels.T3_OUTGOING) m.unregisterOutgoingPluginChannel(plugin, ch);
+        for (String ch : JeiChannels.allIncoming()) {
+            try {
+                m.unregisterIncomingPluginChannel(plugin, ch, this);
+            } catch (RuntimeException ignored) {
+                // was not registered
+            }
+        }
+        for (String ch : JeiChannels.allOutgoing()) {
+            try {
+                m.unregisterOutgoingPluginChannel(plugin, ch);
+            } catch (RuntimeException ignored) {
+                // was not registered
+            }
+        }
         HandlerList.unregisterAll(this);
         lastTransfer.clear();
         lastDenied.clear();
@@ -87,7 +114,8 @@ public final class TransferService implements PluginMessageListener, Listener {
 
     public String summary() {
         if (!cfg.enabled()) return "off: transfer.enabled is false";
-        return running ? "on (JEI 18.x+ channels; " + transfers + " transfers, " + refused + " refused)" : "off";
+        return running ? "on (JEI channel families T1, T2, T3, T3-Forge; " + transfers + " transfers, " + refused + " refused)"
+                : "off";
     }
 
     @EventHandler
@@ -110,24 +138,53 @@ public final class TransferService implements PluginMessageListener, Listener {
     private void handle(String channel, Player player, byte[] message) {
         try {
             if (!running || !player.isOnline()) return;
-            if (JeiChannels.isTransfer(channel)) {
-                transfer(channel, player, message);
-            } else if (JeiChannels.isCheat(channel)) {
-                // Never give, delete or set items. Resync whatever the client predicted and switch its cheat mode off.
-                if (allow(lastDenied, player, 1000L)) {
-                    if (!JeiChannels.CHEAT_REQUEST.equals(channel)) player.updateInventory();
-                    out.send(player, JeiChannels.OUT_CHEAT_PERMISSION, JeiTransferCodec.cheatDenied());
+            JeiChannels.Family family = JeiChannels.family(channel);
+            if (family == JeiChannels.Family.T1) {
+                t1(channel, player, message);
+            } else if (family == JeiChannels.Family.T2) {
+                if (JeiChannels.T2_TRANSFER.equals(channel)) {
+                    transfer(channel, player, () -> JeiTransferCodec.decodeT2(channel, message), null);
+                } else {
+                    denyCheat(player, !JeiChannels.T2_CHEAT_REQUEST.equals(channel), JeiChannels.T2_OUT_CHEAT_PERMISSION,
+                            JeiTransferCodec.t2CheatDenied());
                 }
+            } else if (JeiChannels.isTransfer(channel)) {
+                transfer(channel, player, () -> JeiTransferCodec.decode(channel, message), JeiChannels.OUT_TRANSFER_RESULT);
+            } else if (JeiChannels.isCheat(channel)) {
+                denyCheat(player, !JeiChannels.CHEAT_REQUEST.equals(channel), JeiChannels.OUT_CHEAT_PERMISSION,
+                        JeiTransferCodec.cheatDenied());
             }
+            // T3-Forge: the clientbound ids are only registered so Forge sees all ten; nothing to do with them.
         } catch (RuntimeException ex) {
             warnOnce("handle:" + channel, channel + " from " + player.getName() + " failed: " + ex);
         }
     }
 
-    private void transfer(String channel, Player p, byte[] data) {
+    /** T1: ordinal byte first; transfers on either channel, results answered on the result channel. */
+    private void t1(String channel, Player p, byte[] data) {
+        JeiTransferCodec.T1Packet pk;
+        try {
+            pk = JeiTransferCodec.decodeT1(data);
+        } catch (IllegalArgumentException ex) {
+            warnOnce("decode-t1", "Malformed " + channel + " from " + p.getName() + ": " + ex.getMessage());
+            return;
+        }
+        if (pk.cheat()) {
+            denyCheat(p, pk.ordinal() != JeiChannels.T1_CHEAT_REQUEST, JeiChannels.T1_CHANNEL, JeiTransferCodec.t1CheatDenied());
+            return;
+        }
+        Request r = pk.request();
+        transfer(channel, p, () -> r, r.withResult() ? JeiChannels.T1_RESULT_CHANNEL : null);
+    }
+
+    /**
+     * Decodes ({@code decoder} throws {@link IllegalArgumentException} on malformed input), checks and applies one
+     * transfer; a with-result request is always answered on {@code resultChannel} in its family's format.
+     */
+    private void transfer(String channel, Player p, java.util.function.Supplier<Request> decoder, String resultChannel) {
         Request r;
         try {
-            r = JeiTransferCodec.decode(channel, data);
+            r = decoder.get();
         } catch (IllegalArgumentException ex) {
             warnOnce("decode", "Malformed " + channel + " from " + p.getName() + ": " + ex.getMessage());
             return;
@@ -139,8 +196,23 @@ public final class TransferService implements PluginMessageListener, Listener {
         } finally {
             if (ok) transfers++;
             else refused++;
-            if (r.withResult()) out.send(p, JeiChannels.OUT_TRANSFER_RESULT, JeiTransferCodec.resultPayload(r.transferId(), ok));
+            if (r.withResult() && resultChannel != null) {
+                byte[] answer = JeiChannels.T1_RESULT_CHANNEL.equals(resultChannel)
+                        ? JeiTransferCodec.t1ResultPayload(r.transferId(), ok)
+                        : JeiTransferCodec.resultPayload(r.transferId(), ok);
+                out.send(p, resultChannel, answer);
+            }
         }
+    }
+
+    /**
+     * Never give, delete or set items. Resync whatever the client predicted ({@code resync}: not for a mere cheat-mode
+     * request) and switch its cheat mode off, at most once per second.
+     */
+    private void denyCheat(Player p, boolean resync, String channel, byte[] answer) {
+        if (!allow(lastDenied, p, 1000L)) return;
+        if (resync) p.updateInventory();
+        out.send(p, channel, answer);
     }
 
     private boolean permitted(Player p, Request r) {

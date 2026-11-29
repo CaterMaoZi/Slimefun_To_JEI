@@ -93,6 +93,7 @@ player:
 feature:
   fabric-jei: "JEI (Fabric)"
   neoforge-jei: "JEI (NeoForge)"
+  forge-jei: "JEI (Forge)"
   recipe-book: "Vanilla recipe book"
   rei: "REI compatibility"
   search-index: "JEI / REI name search"

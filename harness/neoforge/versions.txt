@@ -1,0 +1,12 @@
+# Client versions decoded by harness/neoforge: <minecraft version> <protocol> <NeoForge universal jar version>
+# One Minecraft version per protocol (1.21.7 = 1.21.8 = 772, 1.21.9 = 1.21.10 = 773, 26.1 = 26.1.1 = 26.1.2 = 775).
+# 1.21.6 (771) has no JEI build for NeoForge; it is listed only for the Via step checks ("-" = no NeoForge jar needed).
+1.21.4   769 21.4.161
+1.21.5   770 21.5.101
+1.21.6   771 -
+1.21.8   772 21.8.57
+1.21.10  773 21.10.64
+1.21.11  774 21.11.48
+26.1.2   775 26.1.2.130
+26.2     776 26.2.0.95
+26.3     777 26.3.0.118

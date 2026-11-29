@@ -14,7 +14,7 @@ Layout (✓ = implemented):
 
 | folder | check | `verified.yml` key it feeds |
 |---|---|---|
-| `client/` ✓ (Fabric, 26.x) | decode `fabric:recipe_sync` dumps with the client version's real codecs; NeoForge `recipe_content` to do | `fabric-jei` (`neoforge-jei`, `neoforge-named-ingredients` to do) |
+| `client/` ✓ (Fabric, 26.x) | decode `fabric:recipe_sync` dumps with the client version's real codecs (NeoForge `recipe_content`: `harness/neoforge/`, Forge "+" channels: `harness/forge/`) | `fabric-jei` (`neoforge-jei`: `harness/neoforge/`) |
 | `via/` ✓ | ViaVersion / ViaBackwards `MappingData` per step against both versions' real registries | `via-steps` |
 | `search/` ✓ (pack + markers) | the server's registry loader accepts the generated search-index pack; marker order; payloads with markers decode with the client enchantment registry (registry packet through Via: to do) | `datapack-formats`, `search-markers` |
 | `backwards/` | recipe-book add packets through ViaBackwards 1.21.2→1.21, decoded with 1.21.1 classes | (L path evidence) |

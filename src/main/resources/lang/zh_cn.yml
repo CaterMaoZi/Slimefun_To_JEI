@@ -92,6 +92,7 @@ player:
 feature:
   fabric-jei: "JEI（Fabric）"
   neoforge-jei: "JEI（NeoForge）"
+  forge-jei: "JEI（Forge）"
   recipe-book: "原版配方书"
   rei: "REI 兼容"
   search-index: "JEI / REI 名称搜索"
