@@ -446,9 +446,13 @@ public final class ReflectiveSlimefun implements SlimefunBridge {
                             if (seen.add(signature(a, b))) add(out, id, name, addon, a, b, SfMachineRecipe.Kind.MULTIBLOCK, processes);
                         }
                     }
-                    for (Pair pair : pairs(sf, convert)) {
-                        if (seen.add(signature(pair.in(), pair.out()))) {
-                            add(out, id, name, addon, pair.in(), pair.out(), SfMachineRecipe.Kind.MULTIBLOCK, true);
+                    // display pairs only from a recipe list: the Industrial Miner's is its fuel list ("generator" label),
+                    // an unordered set that pairing would turn into made-up log -> log recipes
+                    if (recipeLabel(sf)) {
+                        for (Pair pair : pairs(sf, convert)) {
+                            if (seen.add(signature(pair.in(), pair.out()))) {
+                                add(out, id, name, addon, pair.in(), pair.out(), SfMachineRecipe.Kind.MULTIBLOCK, true);
+                            }
                         }
                     }
                 } else if (recipeDisplay.isInstance(sf) && recipeLabel(sf)) {

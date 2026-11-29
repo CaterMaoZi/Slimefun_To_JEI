@@ -294,7 +294,9 @@ Recipes emitted (generalised from the predecessor):
    extra outputs go into the `recipe.extra-outputs` lore line, joined with `recipe.list-separator` (、 in zh_cn); an
    output without its own name is a translatable vanilla item name (the server's `Material.getItemTranslationKey()`,
    so block items get `block.minecraft.*`), which each client shows in its own language; lock key = machine id.
-3. **Multiblocks**: `getRecipes()` pairs whose output is not already an item recipe of step 1, plus display pairs.
+3. **Multiblocks**: `getRecipes()` pairs whose output is not already an item recipe of step 1, plus display pairs when
+   the display list is a recipe list (label as in step 4: the Industrial Miner lists its fuels under
+   `guide.tooltips.recipes.generator`, which are not input → output pairs).
 4. **Other `RecipeDisplayItem`s** (or a public no-arg `getDisplayRecipes()`): only when `getLabelLocalPath()` is
    `guide.tooltips.recipes.machine` or `…gold-pan`; generator/miner/climbing-pick lists are not recipes.
 5. `display-only-input-machines`: pairs of those machines become *Not craftable* ("output from nothing").
