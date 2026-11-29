@@ -43,8 +43,7 @@ import java.util.Set;
  * lists in a different order on every start): {@code slimefuntojei:sfm/<machine>/<hash>}, where the hash covers the
  * sorted machine ids, the layout and the items, amounts and Slimefun ids of the inputs and outputs (and
  * {@code _2}, {@code _3} … for equal hashes, numbered in a stable order of the full displays). Machine work is listed
- * sorted by id, so the same recipes give the same ids in the same order on every start (and the same payload bytes,
- * unless Slimefun renders an item differently: Slimefun 5 orders the enchantment lore of enchanted gear per start).
+ * sorted by id: the same recipes get the same ids in the same order on every start (see DESIGN §4.3.2 step 7).
  * An item without a machine whose result a machine recipe shows gets no <i>Not craftable</i> entry: the machine recipe
  * already tells how it is made.
  */
