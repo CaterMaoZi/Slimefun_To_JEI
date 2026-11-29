@@ -10,6 +10,7 @@ import io.github.slimefuntojei.model.Named;
 import io.github.slimefuntojei.model.Origin;
 import io.github.slimefuntojei.model.Placeholders;
 import io.github.slimefuntojei.model.Recipe;
+import io.github.slimefuntojei.model.Seg;
 import io.github.slimefuntojei.model.Shaped;
 import io.github.slimefuntojei.model.Shapeless;
 import io.github.slimefuntojei.model.Text;
@@ -51,8 +52,13 @@ class SlimefunRecipeSourceTest {
             return Text.of("Needs x" + c);
         }
 
-        public Text extraOutputs(String items) {
-            return Text.of("Also produces: " + items);
+        public Text extraOutputs(List<Text> items) {
+            List<Seg> segs = new ArrayList<>(Text.of("Also produces: ").segs());
+            for (int i = 0; i < items.size(); i++) {
+                if (i > 0) segs.add(Seg.plain(", ", null, (byte) 0));
+                segs.addAll(items.get(i).segs());
+            }
+            return new Text(segs);
         }
 
         public String defaultTypeName() {
@@ -168,7 +174,8 @@ class SlimefunRecipeSourceTest {
         assertEquals(Origin.MACHINE, gold.origin());
         assertEquals("sf:ORE_CRUSHER", gold.lockKey());
         assertEquals("Processed in the Ore Crusher", gold.note().plain());
-        assertEquals("Also produces: minecraft:gravel", gold.result().lore().get(0).plain());
+        assertEquals("Also produces: [item.minecraft.gravel]", gold.result().lore().get(0).plain(),
+                "a vanilla by-product is named by its translation key (each client shows its own name)");
         Shaped winch = (Shaped) out.get(2);
         assertEquals(Origin.UNSUPPORTED, winch.origin());
         Shaped table = assertInstanceOf(Shaped.class, out.get(3), "crafting-table multiblock keeps its grid");
@@ -232,5 +239,26 @@ class SlimefunRecipeSourceTest {
         assertEquals("(only)", RecipeTypeNames.strip("(only)"));
         Set<String> s = Set.of();
         assertTrue(s.isEmpty());
+    }
+
+    @Test
+    void byProductsAreTranslatedItemNamesOrTheirOwnNames() throws Exception {
+        Settings.Slimefun c = cfg("");
+        Display brine = new Display("minecraft:potion", 1, Text.legacy("&bBrine"), false, List.of(), false, null, null,
+                new Mark("sf:BRINE", "minecraft:potion", 1));
+        List<SfMachineRecipe> machines = List.of(
+                new SfMachineRecipe("CROP_GROWTH", "Crop Growth", "Slimefun", List.of(Display.plain("minecraft:wheat", 1)),
+                        List.of(Display.plain("minecraft:wheat", 3), Display.plain("minecraft:wheat_seeds", 2),
+                                brine, Display.plain("minecraft:pumpkin", 1)), SfMachineRecipe.Kind.CONTAINER, true));
+        List<Recipe> out = new ArrayList<>();
+        new SlimefunRecipeSource(c, TEXTS, PH, id -> id.equals("minecraft:pumpkin") ? "block.minecraft.pumpkin"
+                : io.github.slimefuntojei.source.ItemConverter.fallbackTranslationKey(id))
+                .collect(List.of(), machines, out, new HashSet<>(), new Collector());
+        Text line = out.get(0).result().lore().get(0);
+        assertEquals("Also produces: [item.minecraft.wheat_seeds] ×2, Brine, [block.minecraft.pumpkin]", line.plain());
+        assertTrue(line.segs().stream().anyMatch(s -> "item.minecraft.wheat_seeds".equals(s.translate())));
+        assertTrue(line.segs().stream().noneMatch(s -> s.text() != null && s.text().contains("minecraft:")), "no raw item ids");
+        assertTrue(line.segs().stream().noneMatch(s -> "aqua".equals(s.color())), "the line's own style, not the name's colour");
+        assertEquals("item.minecraft.bucket", io.github.slimefuntojei.source.ItemConverter.fallbackTranslationKey("minecraft:bucket"));
     }
 }

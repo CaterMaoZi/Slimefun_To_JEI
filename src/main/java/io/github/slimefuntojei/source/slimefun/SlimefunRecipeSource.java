@@ -11,6 +11,7 @@ import io.github.slimefuntojei.model.Origin;
 import io.github.slimefuntojei.model.Placeholders;
 import io.github.slimefuntojei.model.Recipe;
 import io.github.slimefuntojei.model.RecipeIds;
+import io.github.slimefuntojei.model.Seg;
 import io.github.slimefuntojei.model.Shaped;
 import io.github.slimefuntojei.model.Shapeless;
 import io.github.slimefuntojei.model.Text;
@@ -48,11 +49,20 @@ public final class SlimefunRecipeSource {
     private final Settings.Slimefun cfg;
     private final RecipeTexts texts;
     private final Placeholders ph;
+    private final java.util.function.Function<String, String> translationKey;
 
+    /** Vanilla item names in recipe text use {@code item.<namespace>.<path>} keys (tests). */
     public SlimefunRecipeSource(Settings.Slimefun cfg, RecipeTexts texts, Placeholders ph) {
+        this(cfg, texts, ph, io.github.slimefuntojei.source.ItemConverter::fallbackTranslationKey);
+    }
+
+    /** {@code translationKey}: client translation key of a vanilla item id (names it in each player's language). */
+    public SlimefunRecipeSource(Settings.Slimefun cfg, RecipeTexts texts, Placeholders ph,
+                                java.util.function.Function<String, String> translationKey) {
         this.cfg = cfg;
         this.texts = texts;
         this.ph = ph;
+        this.translationKey = translationKey;
     }
 
     public void collect(List<SfItemView> items, List<SfMachineRecipe> machines, List<Recipe> out, Set<String> used,
@@ -212,12 +222,9 @@ public final class SlimefunRecipeSource {
         boolean shaped = !m.listsPairs() && lastFilled < 9 && m.machineId() != null
                 && cfg.gridRecipeTypes().contains("slimefun:" + m.machineId().toLowerCase(java.util.Locale.ROOT));
         if (outputs.size() > 1) {
-            List<String> names = new ArrayList<>();
-            for (Display d : outputs.subList(1, outputs.size())) {
-                String n = d.name() != null && !d.name().isEmpty() ? d.name().plain() : d.item();
-                names.add(d.count() > 1 ? n + " ×" + d.count() : n);
-            }
-            result = result.withLoreLine(texts.extraOutputs(String.join(", ", names)));
+            List<Text> names = new ArrayList<>();
+            for (Display d : outputs.subList(1, outputs.size())) names.add(outputName(d));
+            result = result.withLoreLine(texts.extraOutputs(names));
         }
         if (shaped) {                                     // a crafting table: keep the grid positions
             List<Ingr> cells = new ArrayList<>(9);
@@ -226,6 +233,32 @@ public final class SlimefunRecipeSource {
         }
         return new Work(m.machineId(), m.machineName(), m.listsPairs(), shaped,
                 java.util.Collections.unmodifiableList(new ArrayList<>(in)), result);
+    }
+
+    /**
+     * An extra output for the "Also produces" line: its own name (without its colours), or for a vanilla item without
+     * one the client's translated item name; " ×n" for amounts above one.
+     */
+    Text outputName(Display d) {
+        List<Seg> segs = new ArrayList<>(2);
+        if (d.name() != null && !d.name().isEmpty()) {             // the line's own style: the name's text only
+            for (Seg x : d.name().segs()) {
+                if (x.translate() != null || !x.text().isEmpty()) {
+                    segs.add(new Seg(x.text(), x.translate(), null, Seg.UNSET, Seg.UNSET, Seg.UNSET, Seg.UNSET, Seg.UNSET));
+                }
+            }
+        } else {
+            String key = null;
+            try {
+                key = translationKey.apply(d.item());
+            } catch (RuntimeException ignored) {
+                // fall back to the key form
+            }
+            if (key == null || key.isBlank()) key = io.github.slimefuntojei.source.ItemConverter.fallbackTranslationKey(d.item());
+            segs.add(new Seg(null, key, null, Seg.UNSET, Seg.UNSET, Seg.UNSET, Seg.UNSET, Seg.UNSET));
+        }
+        if (d.count() > 1) segs.add(Seg.plain(" ×" + d.count(), null, Seg.UNSET));
+        return new Text(segs);
     }
 
     /** One machine's input → output pair before identical pairs of several machines are merged. */

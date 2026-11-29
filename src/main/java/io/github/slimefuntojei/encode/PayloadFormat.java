@@ -186,6 +186,10 @@ public enum PayloadFormat {
      * and reported. A recipe whose result has a live marker ({@link IdTable#enchantment}) is encoded with the marker
      * book as its result, plus (with {@link SearchOptions#realResults}) once more with the real result under its own
      * id; the marker variant then gets the id {@code slimefuntojei:search/<namespace>/<path>}.
+     *
+     * <p>Machine work (optional recipes) is counted per recipe: {@link CompiledPayload#optionalTotal} counts the ones
+     * this client version can be sent, {@link CompiledPayload#optionalUnencodable} the ones it cannot (items it does
+     * not have). A level without machine work ({@link Detail#optionalRecipes} false) still checks them for that count.
      */
     public CompiledPayload compile(RecipeSet set, IdTable ids, Detail d, SearchOptions s, Placeholders ph,
                                    boolean namedIngredients) {
@@ -193,46 +197,71 @@ public enum PayloadFormat {
         SearchOptions search = s == null ? SearchOptions.DEFAULT : s;
         RecipeBodyEncoder enc = new RecipeBodyEncoder(ids.wire(), new ComponentDialect(ids), dialect(namedIngredients),
                 ids, d, ph);
+        RecipeBodyEncoder probe = null;                   // counts machine work on a level that leaves it out
         List<CompiledPayload.Entry> entries = new ArrayList<>();
         List<String> problems = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (Recipe r : set.recipes()) seen.add(r.id());
         Set<String> written = new HashSet<>();
-        int skipped = 0, markedResults = 0, optionalTotal = 0;
+        int skipped = 0, markedResults = 0, optionalTotal = 0, optionalUnencodable = 0;
+        String firstOptionalProblem = null;
         for (Recipe r : set.recipes()) {
             boolean optional = r instanceof Shapeless sl && sl.optional();
-            if (optional) optionalTotal++;
-            if (optional && !d.optionalRecipes()) continue;
+            if (optional && !d.optionalRecipes()) {
+                if (probe == null) probe = new RecipeBodyEncoder(ids.wire(), new ComponentDialect(ids),
+                        dialect(namedIngredients), ids, d, ph);
+                try {
+                    checkCommon(ids.protocol(), r);
+                    probe.encode(r, -1);
+                    optionalTotal++;
+                } catch (RuntimeException ex) {
+                    optionalUnencodable++;
+                    if (firstOptionalProblem == null) firstOptionalProblem = r.id() + ": " + ex.getMessage();
+                }
+                continue;
+            }
             try {
-                if (!SERIALIZERS.contains(r.serializer())) throw new IllegalArgumentException("unsupported serializer " + r.serializer());
-                check(ids.protocol(), r);
+                checkCommon(ids.protocol(), r);
                 if (!written.add(r.id())) throw new IllegalArgumentException("duplicate id");
                 int mk = enc.marker(r.result());
                 List<CompiledPayload.Entry> made = new ArrayList<>(2);
                 if (mk < 0 || search.realResults()) {
                     RecipeBodyEncoder.Bodies b = enc.encode(r, -1);
-                    made.add(new CompiledPayload.Entry(r.id(), r.serializer(), b.open(), b.locked(), r.lockKey(), optional, false));
+                    made.add(new CompiledPayload.Entry(r.id(), r.serializer(), b.open(), b.locked(), r.lockKey(), optional,
+                            false, r.id()));
                 }
                 if (mk >= 0) {
                     RecipeBodyEncoder.Bodies b = enc.encode(r, mk);
                     String id = made.isEmpty() ? r.id() : searchId(r.id(), seen);
-                    made.add(new CompiledPayload.Entry(id, r.serializer(), b.open(), b.locked(), r.lockKey(), optional, true));
+                    made.add(new CompiledPayload.Entry(id, r.serializer(), b.open(), b.locked(), r.lockKey(), optional, true,
+                            r.id()));
                     markedResults++;
                 }
                 entries.addAll(made);
+                if (optional) optionalTotal++;
             } catch (RuntimeException ex) {
                 skipped++;
                 if (problems.size() < 50) problems.add(r.id() + ": " + ex.getMessage());
+                if (optional) {
+                    optionalUnencodable++;
+                    if (firstOptionalProblem == null) firstOptionalProblem = r.id() + ": " + ex.getMessage();
+                }
             }
         }
         return new CompiledPayload(this, ids.protocol(), entries, skipped, problems, d, markedResults, enc.markedIngredients(),
-                optionalTotal);
+                optionalTotal, optionalUnencodable, firstOptionalProblem);
+    }
+
+    private void checkCommon(int protocol, Recipe r) {
+        if (!SERIALIZERS.contains(r.serializer())) throw new IllegalArgumentException("unsupported serializer " + r.serializer());
+        check(protocol, r);
     }
 
     /**
      * {@link #compile} at the first detail level whose worst case fits {@code maxBytes}. Machine work (optional recipes)
      * is the last thing to go: if no level with all of it fits, the last level keeps as much of it as fits
-     * ({@link CompiledPayload#optionalDropped}); throws when even the payload without machine work is too large.
+     * ({@link CompiledPayload#optionalDropped}, counted per recipe); throws when even the payload without machine work
+     * is too large. Only that last step leaves machine work out for size.
      */
     public CompiledPayload compileWithin(RecipeSet set, IdTable ids, SearchOptions s, Placeholders ph,
                                          boolean namedIngredients, int maxBytes) {

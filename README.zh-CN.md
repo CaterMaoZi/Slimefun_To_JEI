@@ -39,7 +39,8 @@
   古代祭坛、多方块结构）的配方保留 3×3 摆法；其他机器的配方显示为无序合成。
 - **机器加工**：粘液科技机器的“输入 → 输出”配方，包括电力机器（如电动磨矿机）、多方块机器（如矿石粉碎机），
   以及其他在粘液科技指南里列出配方的机器。几台机器加工结果完全相同时（如电力熔炉、电力熔炉 II、电力熔炉 III），
-  只列一条配方并写出所有机器；玩家研究过其中任意一台，这条配方就会解锁。
+  只列一条配方并写出所有机器；玩家研究过其中任意一台，这条配方就会解锁。有多个产物时，其余产物写在“同时产出”一行；
+  其中的原版物品按玩家客户端的语言显示名称。
 - **第一行显示机器名**：结果物品名称下方第一行写明在哪里制作，例如“需在增强型工作台中制作”。
   JEI 和 REI 把所有配方都放进自带的原版分类（如“合成”），只有客户端模组才能新增“增强型工作台”这样的分类页，
   所以用这一行告诉玩家该用哪台机器。
@@ -164,6 +165,10 @@ JEI 只有在认为服务器装了 JEI 时才启用“+”按钮。SlimeFunToJEI
    这一点来自阅读 ViaBackwards 的代码，测试服上也观察到了。在重建的配方表里，可放多种物品的格子只显示第一种；每发一批新条目，
    这些客户端上的 JEI 或 REI 都会重新加载一次。
 
+比服务器旧的客户端版本没有最新的物品。用到这些物品的配方（例如 1.21.x 客户端上 26.x 新增的物品）不会发给该版本的 JEI；
+机器加工配方会在控制台以 INFO 级别注明（“... machine-work recipes use items or data this client version does not have ...”）。
+这与数据包大小无关，调大 `payload.max-bytes` 也不会改变。
+
 JEI 的“+”按钮：
 
 | JEI 版本 | “+” |
@@ -281,7 +286,7 @@ JEI 的“+”按钮：
 
 | 键 | 默认值 | 说明 |
 |---|---|---|
-| `payload.max-bytes` | `1000000` | 单个数据包的大小上限（客户端和代理端会拒绝超过 1 MiB 的自定义数据包；最大 `1040000`）。配方多到超限时，先逐级省略细节（材料说明文字；材料的头颅和附魔光效；大部分结果说明文字；“未解锁”网格改为 1 个带名称的格子加 8 个普通羊毛；其余结果说明文字；结果的头颅），最后才省略机器加工配方，而且只省略放不下的部分；这时控制台和 `/slimefuntojei status` 会显示带具体数量的警告。 |
+| `payload.max-bytes` | `1000000` | 单个数据包的大小上限（客户端和代理端会拒绝超过 1 MiB 的自定义数据包；最大 `1040000`）。配方多到超限时，先逐级省略细节（材料说明文字；材料的头颅和附魔光效；大部分结果说明文字；“未解锁”网格改为 1 个带名称的格子加 8 个普通羊毛；其余结果说明文字；结果的头颅），最后才省略机器加工配方，而且只省略放不下的部分；这时控制台和 `/slimefuntojei status` 会显示警告，写明省略了多少条机器加工配方（同一配方和它的搜索标记副本只算一条，并且一起保留或一起省略）。 |
 | `payload.refresh-cooldown-seconds` | `5` | 同一玩家两次刷新的最短间隔（每次刷新都会让该客户端的 JEI 重载）。 |
 | `network.proxy-without-backend-via` | `block` | 在 BungeeCord / Velocity 后面且本服没装 ViaVersion 时：`block` = 不发 JEI 数据包（配方书照常）；`allow` = 把所有客户端都当作本服版本（只有所有玩家确实用这个版本时才可设置）。 |
 | `network.max-via-steps` | `8` | 为一个客户端版本换算编号时，最多经过几步 ViaVersion / ViaBackwards 转换。 |
@@ -296,7 +301,7 @@ JEI 的“+”按钮：
 | `transfer.enabled` | `true` | JEI 的“+”按钮。 |
 | `transfer.cooldown-ms` | `150` | 同一玩家两次转移的最短间隔。 |
 | `transfer.pinned-items` | `[]` | “+”永不移动的粘液科技物品 ID（例如被其他插件固定在某个格子里的物品）。 |
-| `hints.neoforge-sync-warning` | `true` | 每次登录告诉 NeoForge 版 JEI（1.21.11+）玩家一次，JEI 那条“服务器未提供配方”的提示可以忽略。 |
+| `hints.neoforge-sync-warning` | `true` | 每次登录告诉 NeoForge 版 JEI（1.21.11+）玩家一次，JEI 那条“服务器未提供配方”的提示可以忽略（`/slimefuntojei reload` 和重新构建不会再次提示）。 |
 | `debug` | `false` | 记录每个玩家的判定过程。 |
 
 ### 语言文件
@@ -315,7 +320,7 @@ JEI 的“+”按钮：
 |---|---|---|
 | `/slimefuntojei` 或 `help` | `slimefuntojei.command` | 帮助。 |
 | `/slimefuntojei status` | `slimefuntojei.command.status` | 服务端、粘液科技和 Via 的识别结果；每项功能是否开启及原因；每个客户端版本的上次构建结果；在线玩家的加载器、版本和收到的目标。 |
-| `/slimefuntojei player <玩家>` | `slimefuntojei.command.player` | 某个玩家的识别结果：客户端标识、加载器、版本、客户端声明的通道，以及每个目标“已发送”或未发送的原因。 |
+| `/slimefuntojei player <玩家>` | `slimefuntojei.command.player` | 某个玩家的识别结果：客户端标识、加载器、版本、客户端声明的通道，以及每个目标“已发送”或未发送的原因。JEI 两行只显示该玩家所用协议的情况：细节级别、已发送字节数、搜索标记和该协议的机器加工配方数量。 |
 | `/slimefuntojei reload` | `slimefuntojei.command.reload` | 重新加载 `config.yml` 和语言文件，重启各服务并重建配方数据。 |
 | `/slimefuntojei rebuild` | `slimefuntojei.command.reload` | 立即重建配方数据。 |
 | `/slimefuntojei refresh <玩家\|*>` | `slimefuntojei.command.refresh` | 重新发送配方数据（即使没有变化）。 |
@@ -400,7 +405,7 @@ JEI 数据包里是物品和数据组件的数字编号，而 **ViaVersion 不�
 
 还要确认玩家装了 Fabric API（Fabric 版 JEI 通过它读取配方）；群组服务器要在子服上装 Via；`/slimefuntojei status` 里 JEI 目标为开启状态。
 
-NeoForge 上的新版 JEI（1.21.11 及以上）即使紧接着就收到了配方，每次登录也会打印一次这行提示；插件会在聊天栏告诉这些玩家可以忽略。
+NeoForge 上的新版 JEI（1.21.11 及以上）即使紧接着就收到了配方，每次登录也会打印一次这行提示；插件每次登录会在聊天栏告诉这些玩家一次，这行提示可以忽略。
 玩家也可以在 JEI 设置里关闭“Recipe Sync Warning”。
 
 #### 搜不到物品
@@ -438,8 +443,10 @@ NeoForge 上的新版 JEI（1.21.11 及以上）即使紧接着就收到了配�
 #### Fabric 版 JEI 里缺少机器加工配方
 
 粘液科技内容很多时，可能达到 `payload.max-bytes`。插件会先省略细节、缩小“未解锁”网格，仍放不下时才省略部分机器加工配方。
-这时控制台和 `/slimefuntojei status` 会显示“machine work cut for size”以及具体数量（配方书里始终有全部配方）。
+这时控制台和 `/slimefuntojei status` 会显示“machine work cut for size”以及保留数和总数（按配方计；配方书里始终有全部配方），
+`/slimefuntojei player <玩家>` 会显示该玩家所用版本的数量。
 可以隐藏用不到的附属或物品（`exclude-addons`、`exclude-items`），保持 `merge-machine-recipes` 开启，或调大 `payload.max-bytes`（最大 `1040000`）。
+在比服务器旧的客户端版本上，用到该版本没有的物品的机器加工配方始终不会发送；控制台以 INFO 级别列出，状态里也会列出，但不算警告（见[客户端](#客户端)）。
 
 #### JEI 里缺少部分原版配方
 

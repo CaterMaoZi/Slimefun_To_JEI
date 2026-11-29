@@ -47,7 +47,8 @@ version.
 - **Machine work**: the input → output pairs of Slimefun machines (electric machines such as the Electric Ore
   Grinder, multiblocks such as the Ore Crusher, and other machines that list their recipes in the Slimefun Guide).
   Identical work of several machines (Electric Furnace, Electric Furnace II and III, ...) is listed once and names
-  every machine; it stays locked until the player has researched any of them.
+  every machine; it stays locked until the player has researched any of them. Extra outputs are listed on an *Also
+  produces* / *同时产出* line; vanilla items there appear in each player's own client language.
 - **Machine name on the first line**: the first line under the result's name says where the recipe is made, for
   example *Crafted in the Enhanced Crafting Table* / *需在增强型工作台中制作*. JEI and REI put every recipe into their
   built-in vanilla categories (such as Crafting) and only a client mod could add a separate "Enhanced Crafting Table"
@@ -196,6 +197,11 @@ What a player gets, by client version and recipe viewer, when the server runs 26
    code and was seen on the test servers. In that list a slot that accepts several items shows only the first one,
    and every batch of new entries makes JEI or REI reload on that client.
 
+A client version older than the server does not have the newest items. Recipes that use such items (for example items
+added in 26.x, on a 1.21.x client) are left out of that version's JEI payload; for machine work the console says so at
+INFO ("... machine-work recipes use items or data this client version does not have ..."). That is not a size problem,
+and a larger `payload.max-bytes` does not change it.
+
 JEI's "+" button:
 
 | JEI build | "+" |
@@ -326,7 +332,7 @@ Keys marked *reserved* are read but not used by this version.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `payload.max-bytes` | `1000000` | Size cap per payload (clients and proxies reject custom packets over 1 MiB; at most `1040000`). Bigger recipe sets drop details first (ingredient lore; heads and glint on ingredients; most result lore; the Locked grid becomes one named cell plus eight plain wool; the rest of the result lore; heads on results). Only then is machine work left out, and only as much as needed: the console and `/slimefuntojei status` then show a WARNING with the numbers. |
+| `payload.max-bytes` | `1000000` | Size cap per payload (clients and proxies reject custom packets over 1 MiB; at most `1040000`). Bigger recipe sets drop details first (ingredient lore; heads and glint on ingredients; most result lore; the Locked grid becomes one named cell plus eight plain wool; the rest of the result lore; heads on results). Only then is machine work left out, and only as much as needed: the console and `/slimefuntojei status` then show a WARNING with the number of machine-work recipes left out (a recipe and its search-marker copy count once and are kept or left out together). |
 | `payload.refresh-cooldown-seconds` | `5` | Minimum time between two refreshes of one player (each refresh makes JEI reload on that client). |
 | `network.proxy-without-backend-via` | `block` | Behind BungeeCord / Velocity without ViaVersion on this server: `block` = no JEI payloads (recipe book still works); `allow` = treat every client as this server's version (only if every player really uses it). |
 | `network.max-via-steps` | `8` | Longest ViaVersion / ViaBackwards chain used to translate ids for one client version. |
@@ -341,7 +347,7 @@ Keys marked *reserved* are read but not used by this version.
 | `transfer.enabled` | `true` | JEI's "+" button. |
 | `transfer.cooldown-ms` | `150` | Minimum time between two transfers of one player. |
 | `transfer.pinned-items` | `[]` | Slimefun item ids that "+" never moves (for example items another plugin keeps in a fixed slot). |
-| `hints.neoforge-sync-warning` | `true` | Tell NeoForge JEI players (1.21.11+) once per login that JEI's "server does not provide recipes" line can be ignored. |
+| `hints.neoforge-sync-warning` | `true` | Tell NeoForge JEI players (1.21.11+) once per login that JEI's "server does not provide recipes" line can be ignored (`/slimefuntojei reload` and rebuilds do not repeat it). |
 | `debug` | `false` | Log per-player decisions. |
 
 ### Language files
@@ -361,7 +367,7 @@ and so on.
 |---|---|---|
 | `/slimefuntojei` or `help` | `slimefuntojei.command` | Help. |
 | `/slimefuntojei status` | `slimefuntojei.command.status` | Server, Slimefun and Via detection; each feature on or off with the reason; the last build per client version; online players with loader, version and the targets they get. |
-| `/slimefuntojei player <name>` | `slimefuntojei.command.player` | What was detected for one player: brand, loader, version, announced channels, and per target "sent" or why not. |
+| `/slimefuntojei player <name>` | `slimefuntojei.command.player` | What was detected for one player: brand, loader, version, announced channels, and per target "sent" or why not. The JEI lines show only this player's protocol: detail level, bytes sent, search markers and that protocol's machine-work count. |
 | `/slimefuntojei reload` | `slimefuntojei.command.reload` | Reload `config.yml` and the language files, restart the services and rebuild. |
 | `/slimefuntojei rebuild` | `slimefuntojei.command.reload` | Rebuild the recipe data now. |
 | `/slimefuntojei refresh <player\|*>` | `slimefuntojei.command.refresh` | Send the recipe data again (even if unchanged). |
@@ -468,7 +474,7 @@ Also check that the player has Fabric API (Fabric JEI reads recipes through it),
 when the network uses a proxy, and that `/slimefuntojei status` shows the JEI target on.
 
 New JEI builds on NeoForge (1.21.11 and newer) print this line once per login even though the recipes arrive right
-after it; the plugin tells those players in chat that it can be ignored. They can switch it off with JEI's
+after it; the plugin tells those players once per login in chat that it can be ignored. They can switch it off with JEI's
 "Recipe Sync Warning" setting.
 
 #### Search finds nothing
@@ -514,9 +520,11 @@ machine line. A locked recipe shows nine black wool and the "Recipe locked" line
 
 Large Slimefun installations can hit `payload.max-bytes`. The plugin first drops details and makes the *Locked* grid
 smaller; only if that is not enough does it leave out part of the machine work. The console and `/slimefuntojei status`
-then show "machine work cut for size" with the numbers (the recipe book always has all of it). Hide addons or items
-you do not need (`exclude-addons`, `exclude-items`), keep `merge-machine-recipes` on, or raise `payload.max-bytes` (at
-most `1040000`).
+then show "machine work cut for size" with the number of recipes kept and in total (the recipe book always has all of
+it); `/slimefuntojei player <name>` shows the count for that player's version. Hide addons or items you do not need
+(`exclude-addons`, `exclude-items`), keep `merge-machine-recipes` on, or raise `payload.max-bytes` (at most `1040000`).
+On a client version older than the server, machine work that uses items the version does not have is never sent; the
+console lists it at INFO, and the status shows it without a warning ([clients](#clients)).
 
 #### Some vanilla recipes are missing from JEI
 

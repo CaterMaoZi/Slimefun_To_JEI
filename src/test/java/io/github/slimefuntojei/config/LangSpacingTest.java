@@ -2,14 +2,20 @@
 // Copyright 2026 SlimeFunToJEI contributors
 package io.github.slimefuntojei.config;
 
+import io.github.slimefuntojei.model.Seg;
+import io.github.slimefuntojei.model.Text;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** B-F9: machine names ending (or starting) in Latin letters or digits next to Han text get a space. */
+/**
+ * B-F9: machine names ending (or starting) in Latin letters or digits next to Han text get a space. R1A-N2: the
+ * "Also produces" line joins items with the language's separator and names vanilla items by translation key.
+ */
 class LangSpacingTest {
 
     @Test
@@ -32,5 +38,23 @@ class LangSpacingTest {
         Lang en = Lang.of("en_us", Map.of(), false);
         assertEquals("Processed in the Electric Furnace / Electric Furnace II",
                 en.processedIn(en.machineList(List.of("Electric Furnace", "Electric Furnace II"))).plain());
+    }
+
+    @Test
+    void byProductLineUsesTheLanguageSeparatorAndClientItemNames() {
+        Text seeds = new Text(List.of(new Seg(null, "item.minecraft.wheat_seeds", null, Seg.UNSET, Seg.UNSET, Seg.UNSET,
+                Seg.UNSET, Seg.UNSET), Seg.plain(" ×2", null, Seg.UNSET)));
+        Text brine = Text.of("卤水");
+        Text bucket = new Text(List.of(new Seg(null, "item.minecraft.bucket", null, Seg.UNSET, Seg.UNSET, Seg.UNSET,
+                Seg.UNSET, Seg.UNSET)));
+        Lang zh = Lang.of("zh_cn", Map.of(), false);
+        Text line = zh.extraOutputs(List.of(brine, bucket));
+        assertEquals("同时产出：卤水、[item.minecraft.bucket]", line.plain());
+        assertTrue(line.segs().stream().anyMatch(x -> "item.minecraft.bucket".equals(x.translate())),
+                "the client names the bucket in its own language");
+        assertTrue(line.segs().stream().allMatch(x -> "gray".equals(x.color()) && x.italic() == 0), "one gray, upright line");
+        assertEquals("同时产出：[item.minecraft.wheat_seeds] ×2", zh.extraOutputs(List.of(seeds)).plain());
+        Lang en = Lang.of("en_us", Map.of(), false);
+        assertEquals("Also produces: 卤水, [item.minecraft.bucket]", en.extraOutputs(List.of(brine, bucket)).plain());
     }
 }

@@ -18,9 +18,11 @@ clients, but not yet tested with real modded game clients.
   **JEI on NeoForge** (`neoforge:recipe_content`, Minecraft 1.21.4, 1.21.5, 1.21.7–1.21.10, 1.21.11, 26.1.x, 26.2 and
   26.3 clients): item recipes (3×3 grids for the grid machines, shapeless for other machines) and machine work (input →
   output pairs of electric machines, multiblocks and other machines that list recipes in the Slimefun Guide). Identical
-  work of several machines is listed once and names every machine (`merge-machine-recipes`).
+  work of several machines is listed once and names every machine (`merge-machine-recipes`). Extra outputs are listed
+  on an "Also produces" line, vanilla items by their translated name in each client's language.
 - NeoForge: a configuration-phase `minecraft:register` with this server's JEI channels, so new JEI builds wait for the
-  recipes; a one-time chat hint that JEI's "server does not provide recipes" line can be ignored; live refresh through
+  recipes; a chat hint once per login (not repeated by `/slimefuntojei reload` or rebuilds) that JEI's "server does not
+  provide recipes" line can be ignored; live refresh through
   the payload plus a tags packet (1.21.4 and 1.21.5: at login).
 - All server recipes (vanilla data-pack recipes, including shulker box and bundle dyeing and map cloning, and plugin
   recipes) in the same payloads; each source can be switched off.
@@ -46,7 +48,8 @@ clients, but not yet tested with real modded game clients.
   through reflection only; Slimefun 5.3 server-side item names are rendered. Forks that rename the plugin are found by
   their main class.
 - `/slimefuntojei` with `status`, `player`, `reload`, `rebuild`, `refresh` and `dump`; English and Simplified Chinese
-  language files.
+  language files. `player` shows the player's own protocol, detail level, bytes sent and machine-work count; dumps
+  record machine work in recipes (`machineWork` kept/total, marker copies and version-missing recipes separately).
 - Offline harnesses (`tools/harness/`, `harness/neoforge/`, `harness/rei/`, `harness/forge/`) that decode payloads with
   the real client code (also live `/slimefuntojei dump` files with an active search index, `--pack`), check Via mapping
   steps and load the search-index pack with the server's own loader.
@@ -64,7 +67,10 @@ clients, but not yet tested with real modded game clients.
   drops ghost-recipe packets for those clients.
 - Special recipes without fixed ingredients (`crafting_special_*`, `crafting_dye`) and smithing trims are not sent.
 - Very large recipe sets: when even the smallest detail level does not fit `payload.max-bytes`, part of the machine
-  work is left out of the JEI payload (logged as a warning and shown in `/slimefuntojei status`).
+  work is left out of the JEI payload (logged as a warning and shown in `/slimefuntojei status`, counted in recipes; a
+  recipe and its search-marker copy are kept or left out together).
+- Recipes that use items an older client version does not have (for example 26.x items on 1.21.x) are not sent to that
+  version; for machine work this is logged at INFO and is not a size warning.
 - Paper 1.20.6–1.21.1 servers: the plugin loads but stays inactive (planned for 1.1).
 - `per-player-language` and NeoForge `named-ingredients` are reserved and have no effect.
 - Folia is not declared.

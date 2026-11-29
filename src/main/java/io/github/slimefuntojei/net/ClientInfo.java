@@ -34,6 +34,14 @@ public final class ClientInfo {
     /** Full recipe books a target sent itself and already reported ({@link #expectOwnBookReset}). */
     final AtomicInteger ownBookResets = new AtomicInteger();
     private final Map<String, Object> state = new ConcurrentHashMap<>();
+    /**
+     * Keys claimed with {@link #firstOnConnection}, kept as an attribute of the Netty channel: {@code /slimefuntojei
+     * reload} (and a plugin reload) attach a new tap with a new {@code ClientInfo} to the same connection, and the
+     * claim must outlive that. The value is a JDK set, so another class loader of this plugin can read it.
+     */
+    static final io.netty.util.AttributeKey<java.util.Set<String>> ONCE =
+            io.netty.util.AttributeKey.valueOf("slimefuntojei_once_per_connection");
+    private final java.util.Set<String> onceWithoutChannel = ConcurrentHashMap.newKeySet();
 
     ClientInfo(ConnectionTap tap, Channel channel) {
         this.tap = tap;
@@ -86,6 +94,29 @@ public final class ClientInfo {
     @SuppressWarnings("unchecked")
     public <T> T stateOrNull(String key) {
         return (T) state.get(key);
+    }
+
+    /**
+     * True exactly once per connection for {@code key} (something to do once per login, such as a chat hint), also
+     * across {@code /slimefuntojei reload}, which starts with fresh per-connection {@link #state}. Any thread.
+     */
+    public boolean firstOnConnection(String key) {
+        java.util.Set<String> claimed = onceWithoutChannel;
+        if (channel != null) {
+            try {
+                io.netty.util.Attribute<java.util.Set<String>> a = channel.attr(ONCE);
+                java.util.Set<String> cur = a.get();
+                if (cur == null) {
+                    java.util.Set<String> fresh = ConcurrentHashMap.newKeySet();
+                    cur = a.setIfAbsent(fresh);
+                    if (cur == null) cur = fresh;
+                }
+                claimed = cur;
+            } catch (RuntimeException | LinkageError ex) {
+                // no channel attributes: once per ClientInfo
+            }
+        }
+        return claimed.add(key);
     }
 
     /**

@@ -324,8 +324,14 @@ public final class Lang implements RecipeTexts {
     }
 
     @Override
-    public Text extraOutputs(String items) {
-        return text("recipe.extra-outputs", arg("items", items));
+    public Text extraOutputs(List<Text> items) {
+        net.kyori.adventure.text.TextComponent.Builder joined = Component.text();
+        String sep = plain("recipe.list-separator");
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) joined.append(Component.text(sep));
+            joined.append(TextConv.component(items.get(i)));
+        }
+        return text("recipe.extra-outputs", arg("items", joined.build()));
     }
 
     @Override

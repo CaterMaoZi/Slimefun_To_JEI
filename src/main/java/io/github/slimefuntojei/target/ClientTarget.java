@@ -32,6 +32,14 @@ public interface ClientTarget {
     /** One status line: enabled with detail, or the reason it is off. */
     String status();
 
+    /**
+     * What this target sends to the client of {@code c} (it applies: {@link #skipReason} is null), for
+     * {@code /slimefuntojei player}; targets with per-protocol payloads show only that protocol. Default: {@link #status}.
+     */
+    default String playerStatus(ClientInfo c) {
+        return status();
+    }
+
     /** True when the target is switched on and its probes passed. */
     boolean enabled();
 

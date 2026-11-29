@@ -173,7 +173,8 @@ means "Slimefun 4"**.
    30.32.0.211, all 26.3 builds): a NeoForge client fires an *empty* recipe event after every vanilla recipe update on
    a non-NeoForge server, and those builds warn before our second copy restores the recipes. The final state is
    correct; players can switch the warning off ("Recipe Sync Warning" in JEI's options). We tell them once per login
-   (`hints.neoforge-sync-warning`) [C][L].
+   (`hints.neoforge-sync-warning`) [C][L]; the "already told" mark is an attribute of the Netty channel
+   (`ClientInfo.firstOnConnection`), so the refreshes after `/slimefuntojei reload` or a rebuild do not repeat it.
 8. **Custom JEI/REI categories or category titles** (e.g. "Enhanced Crafting Table" tab): client plugins only. Machines
    appear as the first lore line; everything lands in vanilla categories.
 9. **New entries in the JEI/REI item list**: impossible from a server. Search uses marker enchanted books (§4.10).
@@ -282,7 +283,9 @@ Recipes emitted (generalised from the predecessor):
    - grids with more than 9 cells → *Not craftable* with `recipe.grid-too-large`.
    Lock key = the item id.
 2. **AContainer machines**: `getMachineRecipes()` (never `getDisplayRecipes()`, which drops multi-input recipes);
-   extra outputs go into a lore line; lock key = machine id.
+   extra outputs go into the `recipe.extra-outputs` lore line, joined with `recipe.list-separator` (、 in zh_cn); an
+   output without its own name is a translatable vanilla item name (the server's `Material.getItemTranslationKey()`,
+   so block items get `block.minecraft.*`), which each client shows in its own language; lock key = machine id.
 3. **Multiblocks**: `getRecipes()` pairs whose output is not already an item recipe of step 1, plus display pairs.
 4. **Other `RecipeDisplayItem`s** (or a public no-arg `getDisplayRecipes()`): only when `getLabelLocalPath()` is
    `guide.tooltips.recipes.machine` or `…gold-pan`; generator/miner/climbing-pick lists are not recipes.
@@ -333,8 +336,12 @@ per language in use (cache key = protocol + language).
    client table (§4.6) or a reason why that protocol is off.
 3. **Encode (async)**: for each (target, protocol[, language]): try detail levels 0 → 5 until the worst case fits
    `payload.max-bytes`; if none does, level 6 keeps every non-optional recipe and as much machine work as fits (in
-   collection order), with a WARNING in the log and in the target's status. `CompiledPayload` holds every recipe body
-   twice (open and locked) where lockable.
+   collection order), with a WARNING in the log and in the target's status. Machine work is counted, kept and dropped
+   per recipe: with search markers one recipe is two entries (real result and marker copy, `Entry.recipe` names the
+   source recipe), and both stay or go together. `optionalTotal` counts only the machine work this client version can
+   be sent; recipes whose items the version does not have (older clients through Via) are `optionalUnencodable`,
+   logged at INFO and listed without a warning in the status, because no payload size brings them back. Only a cut at
+   level 6 raises the size WARNING. `CompiledPayload` holds every recipe body twice (open and locked) where lockable.
 4. **Swap**: a new generation replaces the old one atomically; every player is marked dirty; refreshes are spread over
    ticks (at most a few players per tick).
 5. **Per player**: `assemble(LockView)` concatenates the right variant of each recipe. The `LockView` is snapshotted on
@@ -450,6 +457,8 @@ interface ClientTarget {                     // implemented by fabric, neoforge,
     List<Object> afterRecipes(ClientInfo c, boolean first);    // … and after ClientboundUpdateRecipesPacket
     void onBookReset(Player p, ClientInfo c);                  // main thread
     Refresh refresh(Player p, ClientInfo c, LockView locks, boolean force);  // main thread
+    String status();                         // target-wide line for /slimefuntojei status
+    String playerStatus(ClientInfo c);       // this player's part of it for /slimefuntojei player (default: status())
 }
 ```
 
@@ -694,12 +703,12 @@ transfer decode limits, the "never give items" rule.
 | Sub-command | Permission | Does |
 |---|---|---|
 | (none) / `help` | `slimefuntojei.command` | help lines |
-| `status` | `slimefuntojei.command.status` | server/Slimefun/Via detection, each feature on/off with reason, last build per (target, protocol), search index, online players with loader/protocol/targets |
-| `player <name>` | `slimefuntojei.command.player` | brand, loader, protocol, announced channels, per target sent/not sent + reason, research signature |
+| `status` | `slimefuntojei.command.status` | server/Slimefun/Via detection, each feature on/off with reason (protocol lists sorted), last build per (target, protocol), search index, online players with loader/protocol/targets |
+| `player <name>` | `slimefuntojei.command.player` | brand, loader, protocol, announced channels, per target sent/not sent + reason (`ClientTarget.playerStatus`: the JEI payload targets show only the player's protocol, detail level, bytes sent, markers and that protocol's machine-work count), research signature |
 | `reload` | `slimefuntojei.command.reload` | reload config + language files, restart services, rebuild |
 | `rebuild` | `slimefuntojei.command.reload` | rebuild recipe data now |
 | `refresh <player\|*>` | `slimefuntojei.command.refresh` | force a refresh (ignores "unchanged", keeps the cooldown floor of 1 s) |
-| `dump <target> <protocol\|player>` | `slimefuntojei.command.dump` | write the exact payload bytes + a JSON sidecar (target, client/server protocol, Via path, detail, counts, sha256) to `plugins/SlimeFunToJEI/dumps/` for the offline decoder |
+| `dump <target> <protocol\|player>` | `slimefuntojei.command.dump` | write the exact payload bytes + a JSON sidecar (target, client/server protocol, Via path, detail, counts, sha256; for the JEI payloads `machineWork` as recipes kept/total, `machineWorkCut`, `machineWorkMarkerCopies`, `machineWorkUnencodable`) to `plugins/SlimeFunToJEI/dumps/` for the offline decoder |
 
 Other permissions: `slimefuntojei.admin` (op; all of the above + `notify`), `slimefuntojei.notify` (op; admin notices),
 `slimefuntojei.sync` (default true; receive payloads/book entries — evaluated at login on the Netty thread as a read, and
@@ -902,7 +911,10 @@ public record SearchOptions(boolean realResults) {}
 public final class CompiledPayload {
     public byte[] assemble(LockView locked); public int worstCaseSize(); public int recipes(); public int skipped();
     public List<String> problems(); public Detail detail(); public Map<String, Integer> counts();
-    public int markedResults(); }
+    public int markedResults();
+    // machine work, counted per recipe (a search-marker copy is not a second recipe)
+    public int optionalTotal(); public int optionalKept(); public int optionalDropped();
+    public int optionalMarkerCopies(); public int optionalUnencodable(); }
 public enum PayloadFormat {
     FABRIC_RECIPE_SYNC("fabric:recipe_sync"), NEOFORGE_RECIPE_CONTENT("neoforge:recipe_content");
     public String channel(); public boolean supports(int clientProtocol);

@@ -21,6 +21,8 @@ recipe:
   # 配方书条目里一格需要多个物品时
   amount: "<gray>需要 ×<count>"
   extra-outputs: "<gray>同时产出：<items>"
+  # “同时产出”一行里多个物品名称之间的分隔符
+  list-separator: "、"
   default-type-name: "粘液科技"
   grid-too-large: "<gray>此配方超过 3×3，无法在合成网格中显示"
 

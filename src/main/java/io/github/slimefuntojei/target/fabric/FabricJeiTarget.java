@@ -160,6 +160,8 @@ public final class FabricJeiTarget implements ClientTarget {
                     log.info(line);
                     if (c.skipped() > 0) log.info("fabric-jei protocol " + proto + " first skipped: "
                             + c.problems().subList(0, Math.min(5, c.problems().size())));
+                    String lacks = PayloadNotes.machineWorkUnencodable(ID, proto, c);
+                    if (lacks != null) log.info(lacks);
                     String cut = PayloadNotes.machineWorkCut(ID, proto, c);
                     if (cut != null) {
                         g.line(cut);
@@ -184,9 +186,9 @@ public final class FabricJeiTarget implements ClientTarget {
     @Override
     public void activate(Generation g) {
         synchronized (this) {
-            if (pending != null) {
-                active = Map.copyOf(pending);
-                unavailable = Map.copyOf(pendingOff);
+            if (pending != null) {                        // sorted: status lists protocols in order
+                active = java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(pending));
+                unavailable = java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(pendingOff));
             }
             pending = null;
             pendingOff = null;
@@ -196,8 +198,27 @@ public final class FabricJeiTarget implements ClientTarget {
                 ? (allowedProtocols().isEmpty() ? "on, but no verified client protocol in this build (compat/verified.yml)"
                 : "on, no payload built: " + unavailable)
                 : "on: protocols " + active.keySet() + (unavailable.isEmpty() ? "" : ", unavailable " + unavailable.keySet())
-                + PayloadNotes.machineWorkStatus(active.entrySet().stream()
-                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> e.getValue().compiled())));
+                + PayloadNotes.machineWorkStatus(compiled(active));
+    }
+
+    static Map<Integer, CompiledPayload> compiled(Map<Integer, Built> built) {
+        Map<Integer, CompiledPayload> out = new java.util.TreeMap<>();
+        for (Map.Entry<Integer, Built> e : built.entrySet()) out.put(e.getKey(), e.getValue().compiled());
+        return out;
+    }
+
+    @Override
+    public String playerStatus(ClientInfo c) {
+        Built b = active.get(c.protocol());
+        if (b == null) return status();
+        return PayloadNotes.player(c.protocol(), b.compiled(), b.markers(), sentBytes(c), pendingNote(c));
+    }
+
+    /** Note while the newest view waits for the client's JEI channels (or the next recipe update); empty otherwise. */
+    private static String pendingNote(ClientInfo c) {
+        State st = c.stateOrNull(STATE);
+        return st != null && st.bytes != null && st.delivered != null && !Arrays.equals(st.bytes, st.delivered)
+                ? "newer view pending (" + st.bytes.length + " bytes)" : "";
     }
 
     // ------------------------------------------------------------------ netty
@@ -305,7 +326,7 @@ public final class FabricJeiTarget implements ClientTarget {
         meta.put("counts", b.compiled().counts());
         meta.put("markers", b.markers());
         meta.put("markedResults", b.compiled().markedResults());
-        meta.put("machineWork", b.compiled().optionalKept() + "/" + b.compiled().optionalTotal());
+        PayloadNotes.dumpMeta(meta, b.compiled());
         if (!b.enchantments().isEmpty()) {
             // decode with: tools/harness/client/run.sh … --pack <world>/datapacks/slimefuntojei_index <this .bin>
             meta.put("markerPack", "<world>/datapacks/slimefuntojei_index");

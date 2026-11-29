@@ -53,7 +53,7 @@ public final class RecipeCollector {
             try {
                 List<SfItemView> views = cfg.slimefun().itemRecipes() ? b.items(items::display) : List.of();
                 List<SfMachineRecipe> machines = cfg.slimefun().machineRecipes() ? b.machineRecipes(items::display) : List.of();
-                new SlimefunRecipeSource(cfg.slimefun(), texts, ph).collect(views, machines, out, used, stats);
+                new SlimefunRecipeSource(cfg.slimefun(), texts, ph, ItemConverter::translationKey).collect(views, machines, out, used, stats);
             } catch (Throwable t) {
                 stats.problem("slimefun: " + t);
                 if (log != null) log.warning("Reading Slimefun recipes failed: " + t);

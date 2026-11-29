@@ -22,6 +22,8 @@ recipe:
   # Recipe-book entries where one slot needs several items
   amount: "<gray>Needs ×<count>"
   extra-outputs: "<gray>Also produces: <items>"
+  # Separator between the items of the "Also produces" line
+  list-separator: ", "
   default-type-name: "Slimefun"
   grid-too-large: "<gray>This recipe is larger than 3×3 and cannot be shown in a crafting grid"
 

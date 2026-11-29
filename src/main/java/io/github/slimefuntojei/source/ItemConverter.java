@@ -94,6 +94,33 @@ public final class ItemConverter {
         return new Display(key, amount, name, itemName, lore, glint, model, profile, mark, limit);
     }
 
+    /**
+     * The client translation key of the vanilla item {@code itemId} ({@code item.minecraft.bucket}; block items have
+     * {@code block.minecraft.*}), so recipe text can name it in each player's own language. Falls back to
+     * {@link #fallbackTranslationKey} when the server does not know the item.
+     */
+    @SuppressWarnings("deprecation")
+    public static String translationKey(String itemId) {
+        try {
+            Material m = itemId == null ? null : Material.matchMaterial(itemId);
+            if (m != null && m.isItem()) {
+                String k = m.getItemTranslationKey();
+                if (k != null && !k.isBlank()) return k;
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // older or unusual API: the item key form
+        }
+        return fallbackTranslationKey(itemId);
+    }
+
+    /** {@code item.<namespace>.<path>} of {@code itemId} (the key form of every non-block item). */
+    public static String fallbackTranslationKey(String itemId) {
+        String id = itemId == null ? "minecraft:air" : itemId;
+        int c = id.indexOf(':');
+        String ns = c < 0 ? "minecraft" : id.substring(0, c), path = c < 0 ? id : id.substring(c + 1);
+        return "item." + ns + "." + path.replace('/', '.');
+    }
+
     /** The base item's own maximum stack size (0 = unknown). */
     static int stackLimit(Material type) {
         try {

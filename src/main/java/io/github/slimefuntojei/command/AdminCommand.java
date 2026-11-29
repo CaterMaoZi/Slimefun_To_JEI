@@ -169,7 +169,7 @@ public final class AdminCommand implements TabExecutor {
         l.sendPlain(s, "player.channels", Lang.arg("channels", String.join(", ", new TreeSet<>(p.getListeningPluginChannels()))));
         for (ClientTarget t : sync.targets()) {
             String why = c == null ? "no connection hook" : t.skipReason(c);
-            if (why == null) l.sendPlain(s, "player.target-on", Lang.arg("name", l.plain("feature." + t.id())), Lang.arg("detail", t.status()));
+            if (why == null) l.sendPlain(s, "player.target-on", Lang.arg("name", l.plain("feature." + t.id())), Lang.arg("detail", t.playerStatus(c)));
             else l.sendPlain(s, "player.target-off", Lang.arg("name", l.plain("feature." + t.id())), Lang.arg("reason", why));
         }
         Integer sig = sync.signatureOf(p);

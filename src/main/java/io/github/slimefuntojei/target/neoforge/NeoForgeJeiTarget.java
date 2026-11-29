@@ -17,6 +17,7 @@ import io.github.slimefuntojei.platform.ServerShape;
 import io.github.slimefuntojei.sync.Generation;
 import io.github.slimefuntojei.target.ClientTarget;
 import io.github.slimefuntojei.target.Refresh;
+import io.github.slimefuntojei.target.fabric.PayloadNotes;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -62,6 +64,8 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     static final int WARNING_PROTOCOL = 774;
     /** Remembered lock views of players that cannot be refreshed live (bounded). */
     static final int MAX_REMEMBERED = 4096;
+    /** {@link ClientInfo#firstOnConnection} key of the sync-warning hint. */
+    static final String HINT_KEY = "neoforge-jei:sync-warning-hint";
 
     /**
      * A built payload for one client protocol. {@code enchantments}: the client's enchantment registry keys in id order
@@ -76,7 +80,6 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         volatile byte[] bytes;
         /** What the client last received. */
         volatile byte[] delivered;
-        volatile boolean hinted;
         volatile long sentAt;
         volatile int refreshes;
     }
@@ -230,7 +233,9 @@ public final class NeoForgeJeiTarget implements ClientTarget {
                     log.info(line);
                     if (c.skipped() > 0) log.info("neoforge-jei protocol " + proto + " first skipped: "
                             + c.problems().subList(0, Math.min(5, c.problems().size())));
-                    String cut = io.github.slimefuntojei.target.fabric.PayloadNotes.machineWorkCut(ID, proto, c);
+                    String lacks = PayloadNotes.machineWorkUnencodable(ID, proto, c);
+                    if (lacks != null) log.info(lacks);
+                    String cut = PayloadNotes.machineWorkCut(ID, proto, c);
                     if (cut != null) {
                         g.line(cut);
                         log.warning(cut);
@@ -254,9 +259,9 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     @Override
     public void activate(Generation g) {
         synchronized (this) {
-            if (pending != null) {
-                active = Map.copyOf(pending);
-                unavailable = Map.copyOf(pendingOff);
+            if (pending != null) {                        // sorted: status lists protocols in order
+                active = Collections.unmodifiableMap(new TreeMap<>(pending));
+                unavailable = Collections.unmodifiableMap(new TreeMap<>(pendingOff));
                 lockKeys = g.lockKeys;
                 remembered.clear();                       // lock keys of the old generation
             }
@@ -279,8 +284,9 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         } else {
             s.append("on: protocols ").append(active.keySet());
             if (!unavailable.isEmpty()) s.append(", unavailable ").append(unavailable.keySet());
-            s.append(io.github.slimefuntojei.target.fabric.PayloadNotes.machineWorkStatus(active.entrySet().stream()
-                    .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> e.getValue().compiled()))));
+            Map<Integer, CompiledPayload> compiled = new TreeMap<>();
+            for (Map.Entry<Integer, Built> e : active.entrySet()) compiled.put(e.getKey(), e.getValue().compiled());
+            s.append(PayloadNotes.machineWorkStatus(compiled));
         }
         if (tags == null) s.append("; live refresh off (").append(tagsProblem).append(')');
         if (cfg.namedIngredients()) s.append("; named-ingredients is not available in this build (plain items are sent)");
@@ -353,7 +359,7 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         Built b = active.get(c.protocol());
         if (b == null) return Refresh.SKIPPED;
         State st = c.state(STATE, State::new);
-        hint(p, c, st);
+        hint(p, c);
         byte[] bytes = b.compiled().assemble(locks);
         if (bytes.length > settings.payload().maxBytes()) {
             log.warning("neoforge-jei payload of " + bytes.length + " bytes exceeds payload.max-bytes; not sent to " + p.getName());
@@ -401,11 +407,15 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         remembered.put(id, Set.copyOf(locked));
     }
 
-    /** One chat line per login for NeoForge clients whose JEI build may print the sync warning. */
-    private void hint(Player p, ClientInfo c, State st) {
-        if (st.hinted || !settings.hints().neoforgeSyncWarning() || c.protocol() < WARNING_PROTOCOL) return;
+    /**
+     * One chat line per login for NeoForge clients whose JEI build may print the sync warning. Claimed on the connection
+     * ({@link ClientInfo#firstOnConnection}), so the refreshes after {@code /slimefuntojei reload} or a rebuild, which
+     * start with fresh target state, do not repeat it.
+     */
+    private void hint(Player p, ClientInfo c) {
+        if (!settings.hints().neoforgeSyncWarning() || c.protocol() < WARNING_PROTOCOL) return;
         if (!jeiKnownPresent(p)) return;
-        st.hinted = true;
+        if (!c.firstOnConnection(HINT_KEY)) return;
         try {
             lang.send(p, "hint.neoforge-sync-warning");
         } catch (RuntimeException ex) {
@@ -450,6 +460,21 @@ public final class NeoForgeJeiTarget implements ClientTarget {
     }
 
     @Override
+    public String playerStatus(ClientInfo c) {
+        Built b = active.get(c.protocol());
+        if (b == null) return status();
+        State st = c.stateOrNull(STATE);
+        boolean newer = st != null && st.bytes != null && st.delivered != null && !Arrays.equals(st.bytes, st.delivered);
+        String extra;
+        if (!refreshable(c.protocol())) {
+            extra = "login only (no live refresh)" + (newer ? ", newer view (" + st.bytes.length + " bytes) at the next login" : "");
+        } else {
+            extra = newer ? "newer view pending (" + st.bytes.length + " bytes)" : "";
+        }
+        return PayloadNotes.player(c.protocol(), b.compiled(), b.markers(), sentBytes(c), extra);
+    }
+
+    @Override
     public Dump dump(int protocol, LockView locks) {
         Built b = active.get(protocol);
         if (b == null) return null;
@@ -467,7 +492,7 @@ public final class NeoForgeJeiTarget implements ClientTarget {
         meta.put("ingredients", b.named() ? "named" : "plain");
         meta.put("markers", b.markers());
         meta.put("markedResults", b.compiled().markedResults());
-        meta.put("machineWork", b.compiled().optionalKept() + "/" + b.compiled().optionalTotal());
+        PayloadNotes.dumpMeta(meta, b.compiled());
         meta.put("liveRefresh", refreshable(protocol));
         if (!b.enchantments().isEmpty()) {
             // decode with: harness/neoforge/run.sh <version> … --pack <world>/datapacks/slimefuntojei_index <this .bin>

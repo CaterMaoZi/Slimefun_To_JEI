@@ -19,8 +19,11 @@ public interface RecipeTexts {
     /** "Needs ×&lt;count&gt;" (ingredient amount above one). */
     Text amount(int count);
 
-    /** "Also produces: &lt;items&gt;" (machine recipes with more than one output). */
-    Text extraOutputs(String items);
+    /**
+     * "Also produces: &lt;items&gt;" (machine recipes with more than one output). Each item is its own text (a name,
+     * or a translated vanilla item name, with its amount); the language joins them with its list separator.
+     */
+    Text extraOutputs(java.util.List<Text> items);
 
     /** Name used when a recipe type has no readable name. */
     String defaultTypeName();
