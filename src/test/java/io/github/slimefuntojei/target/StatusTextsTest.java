@@ -82,6 +82,8 @@ class StatusTextsTest {
         assertEquals("协议 774、775、776、777；警告：数据包超出大小上限，机器加工配方未全部发送（协议 保留/总数）：775 585/596、776 590/596", zh);
         String reason = ZH.render(Msg.of("reason.rei-impossible", "loader", Msg.of("loader.unknown"), "protocol", 775));
         assertEquals("该客户端无法使用 REI（加载器：未知，协议 775）", reason);
+        assertEquals("客户端未报告标识", ZH.render(Notes.brand(null)), "no \"null\" for a client without a brand");
+        assertEquals("client brand fabric", EN.render(Notes.brand("fabric")));
         for (String code : Lang.SHIPPED) {
             YamlConfiguration y = Lang.jarFile(code);
             String on = y.getString("status.feature-on"), sent = y.getString("player.target-on"), off = y.getString("player.target-off");

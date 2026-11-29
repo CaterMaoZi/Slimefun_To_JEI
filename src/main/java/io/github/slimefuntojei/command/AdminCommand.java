@@ -168,7 +168,9 @@ public final class AdminCommand implements TabExecutor {
         Lang l = lang();
         ClientInfo c = sync.client(p.getUniqueId());
         l.sendPlain(s, "player.header", Lang.arg("player", p.getName()));
-        l.sendPlain(s, "player.brand", Lang.arg("brand", c == null ? String.valueOf(p.getClientBrandName()) : String.valueOf(c.brand())));
+        String brand = c == null ? p.getClientBrandName() : c.brand();
+        if (brand == null || brand.isBlank()) l.sendPlain(s, "player.brand-none");
+        else l.sendPlain(s, "player.brand", Lang.arg("brand", brand));
         if (c != null) {
             l.sendPlain(s, "player.loader", Lang.arg("loader", l.message(s, c.loader().langKey())));
             l.sendPlain(s, "player.protocol", Lang.arg("version", ProtocolNames.name(c.protocol())), Lang.arg("protocol", c.protocol()));

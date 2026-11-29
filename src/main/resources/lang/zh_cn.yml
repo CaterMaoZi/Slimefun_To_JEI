@@ -88,6 +88,7 @@ status:
 player:
   header: "<gold><player> 的客户端"
   brand: "<gray>客户端标识：<white><brand></white>"
+  brand-none: "<gray>客户端标识：<white>未报告</white>"
   loader: "<gray>加载器：<white><loader></white>"
   protocol: "<gray>客户端版本：<white><version></white>（协议 <protocol>）"
   channels: "<gray>客户端通道：<white><channels></white>"
@@ -202,6 +203,7 @@ reason:
   no-permission: "没有 slimefuntojei.sync 权限"
   bedrock: "基岩版玩家"
   brand: "客户端标识为 <brand>"
+  no-brand: "客户端未报告标识"
   protocol-not-verified: "协议 <protocol> 未经验证"
   neoforge-legacy: "协议 <protocol>：JEI 经 ViaBackwards 读取配方书条目"
   vanilla-client: "原版客户端"

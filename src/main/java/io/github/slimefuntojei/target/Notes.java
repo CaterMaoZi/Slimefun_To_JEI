@@ -19,7 +19,7 @@ public final class Notes {
 
     /** The client's brand does not match the target's {@code brands}. */
     public static Msg brand(String brand) {
-        return Msg.of("reason.brand", "brand", String.valueOf(brand));
+        return brand == null || brand.isBlank() ? Msg.of("reason.no-brand") : Msg.of("reason.brand", "brand", brand);
     }
 
     /** The client protocol is not in the verified (or configured) list of the target. */
