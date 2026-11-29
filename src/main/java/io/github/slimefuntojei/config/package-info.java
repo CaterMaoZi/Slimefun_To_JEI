@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 SlimeFunToJEI contributors
+// Copyright 2026 CaterMaoZi
 /**
  * Typed settings read from config.yml ({@code Settings}) and the language files ({@code Lang}, MiniMessage based).
  */

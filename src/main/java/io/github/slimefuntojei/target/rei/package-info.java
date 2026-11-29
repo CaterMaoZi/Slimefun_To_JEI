@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 SlimeFunToJEI contributors
+// Copyright 2026 CaterMaoZi
 /**
  * REI (Roughly Enough Items) on Fabric, NeoForge and — through ViaBackwards — Forge: the empty display sync that keeps
  * REI 18.0.815 / 21.11.816 / 26.x from dropping recipe-book entries ({@link io.github.slimefuntojei.target.rei.ReiPackets}),

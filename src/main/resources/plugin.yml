@@ -5,7 +5,7 @@ api-version: '1.20.5'
 description: Shows Slimefun (and all server) recipes in JEI, REI and the vanilla recipe book, without a server mod.
 # Filled in by the build (the GitHub repository on CI, or -Pwebsite=<url>); the line is left out when unknown.
 website: '${website}'
-authors: [SlimeFunToJEI contributors]
+authors: [CaterMaoZi]
 softdepend: [Slimefun, ViaVersion, ViaBackwards]
 # folia-supported: true   # added once the Folia smoke test passes (docs/DESIGN.md, "Threading and Folia")
 

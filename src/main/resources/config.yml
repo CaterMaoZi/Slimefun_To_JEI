@@ -1,7 +1,7 @@
 # SlimeFunToJEI configuration (config-version 1).
 # Every key has a safe default: delete a key to get its default back.
 # /slimefuntojei reload applies changes; search-index changes take effect after the next server restart.
-# Full reference: section "Configuration" of the project README (中文说明：README.zh-CN.md 的“配置”一节).
+# 完整说明见项目 README.md 的“配置”一节（English: README.en.md, section "Configuration"）.
 config-version: 1
 
 # Language of every text the plugin shows: recipe notes inside JEI / REI / the recipe book

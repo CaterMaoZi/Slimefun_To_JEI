@@ -4,11 +4,13 @@ All notable changes to SlimeFunToJEI are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The release workflow publishes the section whose heading
-matches the tag (`## [1.0.0] - 2026-12-01` for tag `v1.0.0`) as the release notes.
+matches the tag (`## [1.0.0] - 2026-11-29` for tag `v1.0.0`) as the release notes.
 
 ## [Unreleased]
 
-First public version, in development. Verified offline (each client version's own Minecraft codecs, and NeoForge's
+## [1.0.0] - 2026-11-29
+
+First public version. Verified offline (each client version's own Minecraft codecs, and NeoForge's
 payload codec, read the plugin's bytes back) and run on isolated test servers (Purpur 26.2 with Slimefun 4 and with Slimefun 5) against protocol-level test
 clients, but not yet tested with real modded game clients.
 
