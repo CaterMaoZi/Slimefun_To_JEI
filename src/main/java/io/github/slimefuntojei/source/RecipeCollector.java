@@ -48,11 +48,23 @@ public final class RecipeCollector {
         } catch (Throwable t) {
             stats.problem("server recipes: " + t);
         }
+        var policy = org.bukkit.Bukkit.getServicesManager().load(io.github.slimefuntojei.api.RecipeVisibility.class);
+        java.util.function.Predicate<String> allowed = id -> id == null || policy == null || policy.visible(id);
+        java.util.function.Predicate<io.github.slimefuntojei.model.Display> show = display -> display == null
+                || display.mark() == null || !display.mark().key().startsWith("sf:")
+                || allowed.test(display.mark().key().substring(3));
+        if (policy != null) out.removeIf(recipe -> !show.test(recipe.result()));
         if (sf.isPresent() && cfg.slimefun().enabled()) {
             SlimefunBridge b = sf.get();
             try {
                 List<SfItemView> views = cfg.slimefun().itemRecipes() ? b.items(items::display) : List.of();
                 List<SfMachineRecipe> machines = cfg.slimefun().machineRecipes() ? b.machineRecipes(items::display) : List.of();
+                if (policy != null) {
+                    views = views.stream().filter(v -> allowed.test(v.id()) && allowed.test(v.machineId())
+                            && v.grid().stream().allMatch(show)).toList();
+                    machines = machines.stream().filter(m -> allowed.test(m.machineId())
+                            && m.inputs().stream().allMatch(show) && m.outputs().stream().allMatch(show)).toList();
+                }
                 new SlimefunRecipeSource(cfg.slimefun(), texts, ph, ItemConverter::translationKey).collect(views, machines, out, used, stats);
             } catch (Throwable t) {
                 stats.problem("slimefun: " + t);
