@@ -14,12 +14,14 @@ compiling against either. Without Slimefun installed, it still sends the vanilla
 > REI's framing re-implemented from their code), and the Slimefun adapter was checked against 24 Slimefun builds. On isolated test servers (Purpur 26.2 with
 > Slimefun 4 and with Slimefun 5) the plugin ran against protocol-level test clients with Fabric, NeoForge, REI, Forge
 > and vanilla brands, and their payloads were decoded with the real codecs.
-> The plugin has **not been tested with real modded game clients yet**. Please tell us what works and what does not
-> (there is an issue template for that). The [compatibility](#compatibility) section lists exactly what this version
-> does for each client.
+> Version 1.0.0 had not been tested with real modded game clients; since then, name search and recipe screens have
+> been checked on a real 26.3 Fabric JEI client, see [Changes since 1.0.0](#changes-since-100). Please tell us what
+> works and what does not (there is an issue template for that). The [compatibility](#compatibility) section lists
+> exactly what this version does for each client.
 
 ## Contents
 
+- [Changes since 1.0.0](#changes-since-100)
 - [What it does](#what-it-does)
 - [Compatibility](#compatibility)
 - [Installation](#installation)
@@ -30,6 +32,36 @@ compiling against either. Without Slimefun installed, it still sends the vanilla
 - [Building from source](#building-from-source)
 - [Contributing](#contributing)
 - [License](#license)
+
+## Changes since 1.0.0
+
+These changes were found and made while running the plugin on the MiaoMC TianGong server (LoongPur 1.21.6 with
+ViaVersion). They are merged into `main` and not yet part of a release.
+
+- **Recipe visibility API**: new `io.github.slimefuntojei.api.RecipeVisibility`. When another plugin registers an
+  implementation with Bukkit's `ServicesManager`, the recipe catalogue leaves out hidden Slimefun items: server recipes
+  whose result is hidden; item recipes whose item, crafting machine or any ingredient is hidden; machine work whose
+  machine, any input or any output is hidden. Without a registered implementation nothing changes from 1.0.0.
+- **Resource-pack models**: a Slimefun item's `custom_model_data` is now sent with the JEI and REI payloads and the
+  recipe-book entries, so clients with the server resource pack see the custom model. 1.21.4+ clients get the new
+  layout (the integer as the first float), older clients the integer. PDC and other item data are still never sent.
+- **Split payloads for Fabric JEI on 26.3**: for protocol 777 (26.3), a Fabric JEI payload larger than
+  `payload.max-bytes` is split into `fabric:split` fragments (Fabric API's format), each no larger than
+  `payload.max-bytes`, sent back to back before the recipe-update packet; the whole payload may be up to 8 MiB.
+  Below that size nothing is dropped or reduced for the single-packet cap. Every other protocol and loader keeps the
+  single-packet cap; on servers whose recipes exceed it, Fabric JEI on 26.1.x and 26.2 still gets the reduced payload,
+  so those players can use REI or move to 26.3.
+- **Name search on 1.21.6 servers**: data pack format 80 is now in `compat/verified.yml`, so 1.21.6 servers also write
+  the search pack. Checked with Mojang 1.21.6's own registry loader (renamed with the official mappings): the pack is
+  picked up as a compatible world pack, all 5 test markers (including escaped and Unicode names) load, none applies
+  to any item, and they sort after the 42 vanilla enchantments. As on other versions, the pack loads on the next restart.
+- **Verification**: new unit tests `FabricSplitTest` (reassembly, no splitting on unverified versions, size limit)
+  and a `custom_model_data` case in `PayloadEncoderTest`; `tools/harness/client/FabricSplitCheck.java` reassembles the
+  plugin's fragments with Fabric API 0.165.0's own `FabricSplitPacketPayload.CODEC` and `FabricPacketMerger`;
+  `tools/harness/search/run-1.21.6.sh` checks the format-80 search pack (see
+  [`tools/harness/README.md`](tools/harness/README.md)). On 2026-12-04, name search and recipe screens were also
+  checked with a real 26.3 Fabric client (JEI 31.18.0.117, Fabric API 0.165.0+26.3, Mezz Config 0.7.1) on a server
+  running LoongPur 1.21.6 with ViaVersion 5.12.3.
 
 ## What it does
 
@@ -95,7 +127,7 @@ Notes:
   them), belong to no enchantment tag (so enchanting tables, loot and villager trades never pick them) and have no
   effect. The creative inventory and `/give` can still hand out a marker book; it does nothing.
 - Only items that appear in at least one recipe are indexed.
-- Search needs a server running 26.1.2, 26.2 or 26.3. It works for JEI on Fabric and NeoForge 26.1.x–26.3 (the marker
+- Search needs a server running 1.21.6, 26.1.2, 26.2 or 26.3 (1.21.6 since 1.0.0). It works for JEI on Fabric and NeoForge 26.1.x–26.3 (the marker
   books are part of the JEI payload), for REI on 1.21.2 and newer, and for JEI and REI on 1.21–1.21.1 behind
   ViaBackwards (recipe-book copies whose result is the marker book).
 - JEI on 1.21.4–1.21.11 also lists the books and finds them by name, because those clients receive every
@@ -150,7 +182,8 @@ and Slimefun 5 both ran on the test servers.
 |---|---|
 | **Paper and forks (Purpur, Leaf, ...) 26.1.x, 26.2, 26.3** | Main target: everything this version does (run on Purpur 26.2 test servers). The search index needs 26.1.2 or newer. |
 | Paper and forks 1.21.11 | JEI payloads (Fabric and NeoForge, for the client versions of the [client table](#clients)), recipe book, REI, 1.20–1.21.1 clients, "+" transfer. No search index (its data-pack format is not verified). Not run on a 1.21.11 server yet. |
-| Paper and forks 1.21.3–1.21.10 | Should work like 1.21.11 (every feature is probed at startup). Untested. |
+| **Paper and forks 1.21.6** | Since 1.0.0: the format-80 search pack was checked with the 1.21.6 server's registry loader and loads on the next restart; 26.x clients joining through ViaVersion get the verified recipe encoding. Name search and recipe screens were checked with 26.3 Fabric JEI on LoongPur 1.21.6. |
+| Paper and forks 1.21.3–1.21.5, 1.21.7–1.21.10 | Should work like 1.21.11 (every feature is probed at startup). Untested. |
 | Paper 1.20.6–1.21.1 | Loads, but stays inactive with one log line. These servers still send full recipe lists; support is planned for 1.1. |
 | Spigot, CraftBukkit, Paper 1.20.4 and older, hybrid servers (Arclight, Mohist, ...) | Not supported. |
 | Folia | Not declared yet. The code only uses Folia-safe schedulers; support is declared after testing. |
