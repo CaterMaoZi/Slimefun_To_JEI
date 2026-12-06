@@ -52,6 +52,8 @@ via/run.sh … backwards:26.3:26.2:com.viaversion.viaversion.protocols.v26_2to26
     <work-263>/dumps/registry.tsv <work-262>/dumps/registry.tsv 777 776 <libraries>
 # 4. search-index pack + marker payloads on one server version
 search/run.sh <server-26.3.jar> <libraries> build/classes/java/main <work-pack-263>
+# 5. search-index pack on the 1.21.6 server used by TianGong
+search/run-1.21.6.sh <1.21.6 bundler.jar> <server.txt> <asm-dir> build/classes/java/main <work-pack-1216>
 ```
 
 NeoForge, REI and Forge: see the README in each `harness/` folder (`harness/neoforge/run.sh` takes `--pack` / `--order`
@@ -71,8 +73,21 @@ the same way for 26.x dumps).
 | via 777>776, 776>775 | ViaBackwards 5.12.3 | 1537 / 1506 items, 109 / 110 components keep their names; items the older client lacks are dropped (121 / 31) |
 | via 769 … 775 | ViaVersion / ViaBackwards 5.12.3, registry dumps of `harness/neoforge` | every step both ways: 0 wrong names (see `harness/neoforge/README.md`) |
 | search 101, 107, 121 | Mojang 26.1.2, 26.2, 26.3 | pack found and loaded by the server's own loader; markers apply to no item, sort after the 43 vanilla enchantments; payloads with marker results decode at every level |
+| search 80 (2026-12-04) | Mojang 1.21.6, renamed with its official server mappings | all 5 representative/escaped/Unicode marker names loaded; compatible automatic world pack; no supported items, slots, effects or enchantment tags; markers follow all 42 vanilla enchantments; second write changes nothing |
+
+## TianGong 26.3 verification (2026-12-04)
+
+`client/FabricSplitCheck.java` runs Fabric API 0.165.0's actual `FabricSplitPacketPayload.CODEC` and
+`FabricPacketMerger` against plugin-produced fragments. The small packet adapter supplies the interfaces normally
+injected by mixins; the merger and its size/channel/packet-id checks are the unmodified client library classes.
+Compile with the official 26.3 server jar, its libraries, the plugin classes, Fabric networking API and Fabric Loader;
+run `harness.FabricSplitCheck <live-dump.bin>`.
+
+The first-season TianGong payload passed as 4 fragments / 3,863,742 bytes. A protocol-777 connection through
+ViaVersion received all four fragments consecutively, followed by the recipe-update packet. Decoding those received
+bytes with the received enchantment registry order produced 5288 recipes, including 1593 marker results with zero
+name mismatches. The real 26.3 client with JEI 31.18.0.117 then found “增强型工作台” and opened its JEI recipe page.
 
 Not covered: Fabric 1.21.10 (773; the encoder writes it, but no 1.21.10 decoder exists here, so 773 is not in the
 verified list), search markers inside 1.21.x payloads (not verified, so 1.21.x payloads carry none), the registry data
-packet through Via's registry rewriters (the plugin checks the rewriter rules at runtime instead), and real modded game
-clients (docs/DESIGN.md §12.3).
+packet through other Via registry-rewriter chains, and real modded game clients outside the 26.3 combination above.

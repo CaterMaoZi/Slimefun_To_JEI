@@ -39,7 +39,10 @@ search-markers: [775, 776, 777]
 # Data pack formats (major) whose generated marker-enchantment JSON the server's registry loader accepted.
 # 2026-11-29, tools/harness/search/run.sh: 101 = 26.1.2, 107 = 26.2, 121 = 26.3 (pack found as a compatible world
 # pack, every marker loaded, applies to no item, sorted after all vanilla enchantments).
-datapack-formats: [101, 107, 121]
+# 2026-12-04, tools/harness/search/run-1.21.6.sh: Mojang 1.21.6 renamed with the official server mappings.
+# Format 80: compatible automatic world pack; all 5 marker names (including escaped/Unicode names) loaded,
+# none applicable to items, sorted after all 42 vanilla enchantments. Report: tools/harness/README.md.
+datapack-formats: [80, 101, 107, 121]
 
 # ViaVersion / ViaBackwards single steps "<from>><to>" (server-side protocol > client-side protocol) whose item and
 # data-component mappings matched the real registries of both versions by name.
