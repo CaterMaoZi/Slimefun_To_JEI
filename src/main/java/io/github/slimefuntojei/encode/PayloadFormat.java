@@ -137,6 +137,8 @@ public enum PayloadFormat {
 
     /** Hard cap: clients and proxies reject custom payloads over 1 MiB (1048576); room for the packet framing. */
     public static final int MAX_ALLOWED_BYTES = 1_040_000;
+    /** Bounded logical payload for the verified Fabric 26.3 split transport (client maximum: 64 MiB). */
+    public static final int MAX_FABRIC_LARGE_BYTES = 8 * 1024 * 1024;
 
     private final String channel;
     private final int minProtocol, maxProtocol;
@@ -266,7 +268,10 @@ public enum PayloadFormat {
      */
     public CompiledPayload compileWithin(RecipeSet set, IdTable ids, SearchOptions s, Placeholders ph,
                                          boolean namedIngredients, int maxBytes) {
-        int limit = Math.min(maxBytes, MAX_ALLOWED_BYTES);
+        // Only protocol 777's verified Fabric large-payload transport may exceed the single-packet ceiling.
+        // All other targets retain their original cap; the sender splits this payload into ordinary-sized packets.
+        int ceiling = this == FABRIC_RECIPE_SYNC && ids.protocol() == 777 ? MAX_FABRIC_LARGE_BYTES : MAX_ALLOWED_BYTES;
+        int limit = Math.min(maxBytes, ceiling);
         CompiledPayload last = null;
         for (int level = 0; level < Detail.MAX_LEVEL; level++) {
             CompiledPayload c = compile(set, ids, Detail.of(level), s, ph, namedIngredients);

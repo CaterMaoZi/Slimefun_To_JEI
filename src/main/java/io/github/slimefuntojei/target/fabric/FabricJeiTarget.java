@@ -152,7 +152,7 @@ public final class FabricJeiTarget implements ClientTarget {
                         }
                     }
                     CompiledPayload c = PayloadFormat.FABRIC_RECIPE_SYNC.compileWithin(g.set, ids, search, g.placeholders,
-                            false, settings.payload().maxBytes());
+                            false, FabricSplit.budget(proto, settings.payload().maxBytes()));
                     byte[] login = c.assemble(g.login);
                     out.put(proto, new Built(c, login, ids.source(), markers, "on".equals(markers) ? g.enchantments : List.of()));
                     String line = String.format(Locale.ROOT,
@@ -253,7 +253,11 @@ public final class FabricJeiTarget implements ClientTarget {
         State st = c.state(STATE, State::new);
         byte[] bytes = forRecipeUpdate(st, b.loginBytes());
         try {
-            return List.of(ServerShape.get().customPayload(PayloadFormat.FABRIC_RECIPE_SYNC.channel(), bytes));
+            List<Object> packets = new ArrayList<>();
+            for (FabricSplit.Part part : FabricSplit.frame(c.protocol(), bytes, settings.payload().maxBytes())) {
+                packets.add(ServerShape.get().customPayload(part.channel(), part.bytes()));
+            }
+            return packets;
         } catch (ReflectiveOperationException ex) {
             st.delivered = null;
             return List.of();
@@ -268,7 +272,7 @@ public final class FabricJeiTarget implements ClientTarget {
         Built b = active.get(c.protocol());
         if (b == null) return Refresh.SKIPPED;
         byte[] bytes = b.compiled().assemble(locks);
-        if (bytes.length > settings.payload().maxBytes()) {
+        if (bytes.length > FabricSplit.budget(c.protocol(), settings.payload().maxBytes())) {
             log.warning("fabric-jei payload of " + bytes.length + " bytes exceeds payload.max-bytes; not sent to " + p.getName());
             return Refresh.FAILED;
         }

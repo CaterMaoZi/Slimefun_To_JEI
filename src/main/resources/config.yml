@@ -105,7 +105,8 @@ targets:
   allow-unverified-protocols: false
 
 payload:
-  # Hard cap per payload; clients and proxies reject custom payloads over 1 MiB. At most 1040000.
+  # Hard cap per wire payload; clients and proxies reject ordinary custom payloads over 1 MiB. At most 1040000.
+  # Verified Fabric 26.3 uses Fabric API's split transport for larger recipe sets (logical cap: 8 MiB).
   max-bytes: 1000000
   # Minimum seconds between two refreshes of one player (each refresh reloads JEI on that client).
   refresh-cooldown-seconds: 5
