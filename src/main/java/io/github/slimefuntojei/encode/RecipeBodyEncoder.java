@@ -326,6 +326,16 @@ public final class RecipeBodyEncoder {
         String itemModel = d.model();
         if (itemModel == null && marker >= 0) itemModel = d.mark().model() != null ? d.mark().model() : d.item();
         if (itemModel != null && c.itemModel >= 0) out.add(entry(c.itemModel, Out.utf(itemModel)));
+        if (d.customModelData() != null && c.customModelData >= 0) {
+            Out data = new Out();
+            if (c.protocol >= 769) {
+                // 1.21.4+: floats, flags, strings, colours; Slimefun's integer model occupies float[0].
+                data.writeVarInt(1).writeFloat(d.customModelData()).writeVarInt(0).writeVarInt(0).writeVarInt(0);
+            } else {
+                data.writeVarInt(d.customModelData());
+            }
+            out.add(entry(c.customModelData, data.toByteArray()));
+        }
         boolean wantProfile = ingredient ? detail.ingredientProfile() : detail.resultProfile();
         if (d.profile() != null && wantProfile && c.profile >= 0 && d.profile().textures() != null) {
             out.add(entry(c.profile, profileBytes(d.profile())));

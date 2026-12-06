@@ -91,7 +91,8 @@ public final class ItemConverter {
                 // a head without a usable profile is shown as a plain head
             }
         }
-        return new Display(key, amount, name, itemName, lore, glint, model, profile, mark, limit);
+        return new Display(key, amount, name, itemName, lore, glint, model, profile, mark, limit)
+                .withCustomModelData(m.hasCustomModelData() ? m.getCustomModelData() : null);
     }
 
     /**

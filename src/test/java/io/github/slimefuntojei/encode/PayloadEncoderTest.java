@@ -140,6 +140,31 @@ class PayloadEncoderTest {
     }
 
     @Test
+    void customModelDataSurvivesNotesAndBothWireLayouts() {
+        Display tool = Display.plain("minecraft:paper", 1).withCustomModelData(300356);
+        assertTrue(tool.decorated());
+        Display copied = tool.withCount(2).withItem("minecraft:stone").withStackLimit(64)
+                .withMark(new Mark("sf:HAMMER", "minecraft:paper", 0))
+                .withNote(Text.legacy("Made at a workbench")).withLoreLine(Text.legacy("Tool"));
+        assertEquals(300356, copied.customModelData());
+        var components = new java.util.HashMap<>(COMPS);
+        components.put("minecraft:custom_model_data", 100);
+        Shapeless recipe = new Shapeless("a:model", "", Recipe.MISC, List.of(Items.of("minecraft:stone")),
+                tool, null, null, false, Origin.SERVER);
+        for (int protocol : List.of(769, 774, 777)) {
+            var table = new MapIdTable(protocol, ITEMS, components, "test");
+            PayloadFormat format = protocol == 769 ? PayloadFormat.NEOFORGE_RECIPE_CONTENT : PayloadFormat.FABRIC_RECIPE_SYNC;
+            byte[] body = format.compile(set(recipe), table, Detail.of(0),
+                    SearchOptions.DEFAULT, PH, false).entries().get(0).open();
+            // one model float and three empty lists; no PDC or other item data are sent
+            String component = "64 01 4892a880 00 00 00";
+            String expected = protocol >= 775 ? "01 03 00 0a 01 01 00" + component + "01 02 01"
+                    : "00 03 01 0a 01 00" + component + "01 02 01";
+            assertArrayEquals(hex(expected), body, "protocol " + protocol);
+        }
+    }
+
+    @Test
     void nbtTextForms() {
         assertEquals("§7Locked", NbtText.legacy(PH.locked().look().name(), 'f'));
         assertEquals("§f盐§7§l×4", NbtText.legacy(Text.legacy("&r盐&7&l×4"), 'f'));

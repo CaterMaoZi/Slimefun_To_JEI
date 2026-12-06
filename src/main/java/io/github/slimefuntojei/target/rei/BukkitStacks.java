@@ -84,6 +84,7 @@ final class BukkitStacks implements ReiStacks {
     }
 
     private void decorate(ItemMeta meta, Display d, String model) {
+        if (d.customModelData() != null) meta.setCustomModelData(d.customModelData());
         if (d.name() != null && !d.name().isEmpty()) {
             if (d.itemName()) meta.itemName(TextConv.component(d.name()));
             else meta.displayName(TextConv.component(d.name()));

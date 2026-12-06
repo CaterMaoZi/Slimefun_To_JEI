@@ -58,6 +58,7 @@ final class BookStacks {
             meta.lore(lore);
         }
         if (d.glint()) meta.setEnchantmentGlintOverride(true);
+        if (d.customModelData() != null) meta.setCustomModelData(d.customModelData());
         if (d.model() != null && setItemModel != null) {
             NamespacedKey key = NamespacedKey.fromString(d.model());
             if (key != null) {

@@ -22,7 +22,7 @@ public final class ComponentDialect {
 
     public final int protocol;
     public final int customName, itemName, lore, glint, itemModel, profile, storedEnchantments, tooltipDisplay, rarity,
-            maxStackSize;
+            maxStackSize, customModelData;
 
     public ComponentDialect(IdTable ids) {
         this.protocol = ids.protocol();
@@ -30,6 +30,7 @@ public final class ComponentDialect {
         itemName = ids.component("minecraft:item_name");
         lore = ids.component("minecraft:lore");
         glint = ids.component("minecraft:enchantment_glint_override");
+        customModelData = ids.component("minecraft:custom_model_data");
         itemModel = protocol >= 768 ? ids.component("minecraft:item_model") : -1;
         profile = protocol >= 773 ? ids.component("minecraft:profile") : -1;
         storedEnchantments = ids.component("minecraft:stored_enchantments");
